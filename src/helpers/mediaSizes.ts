@@ -36,10 +36,9 @@ export enum ScreenSize {
   large
 }
 
-const MOBILE_SIZE = 600;
-const FLOATING_LEFT_SIDEBAR_SIZE = 925;
+// Match the single-pane breakpoint in src/scss/variables.scss.
+const SINGLE_PANE = window.matchMedia('(width < 960px)');
 const MEDIUM_SIZE = 1275;
-const LARGE_SIZE = 1680;
 
 const CUSTOM_EMOJI_SIZE = makeMediaSize(20, 20);
 const ESG_CUSTOM_EMOJI_SIZE = makeMediaSize(36, 36);
@@ -47,7 +46,6 @@ const EMOJI_STATUS_SIZE = makeMediaSize(18, 18);
 
 const [store, setStore] = createStore({
   isMobile: false,
-  isFloatingLeftSidebar: false,
   isLessThanFloatingLeftSidebar: false,
   active: undefined as MediaTypeSizes,
   activeScreen: undefined as ScreenSize
@@ -57,12 +55,6 @@ class MediaSizes extends EventListenerBase<{
   changeScreen: (from: ScreenSize, to: ScreenSize) => void,
   resize: () => void
 }> {
-  private screenSizes: {key: ScreenSize, value: number}[] = [
-    {key: ScreenSize.mobile, value: MOBILE_SIZE},
-    {key: ScreenSize.medium, value: MEDIUM_SIZE},
-    {key: ScreenSize.large, value: LARGE_SIZE}
-  ];
-
   private sizes: {[k in 'desktop' | 'handhelds']: MediaTypeSizes} = {
     handhelds: {
       regular: makeMediaSize(340, 340),
@@ -103,7 +95,6 @@ class MediaSizes extends EventListenerBase<{
   };
 
   public isMobile = false;
-  public isFloatingLeftSidebar = false;
   public isLessThanFloatingLeftSidebar = false;
   public active: MediaTypeSizes;
   public activeScreen: ScreenSize;
@@ -126,26 +117,18 @@ class MediaSizes extends EventListenerBase<{
     const innerWidth = window.innerWidth;
     // this.isMobile = innerWidth <= 720;
 
-    let activeScreen = this.screenSizes[0].key;
-    for(let i = this.screenSizes.length - 1; i >= 0; --i) {
-      if(this.screenSizes[i].value < innerWidth) {
-        activeScreen = (this.screenSizes[i + 1] || this.screenSizes[i]).key;
-        break;
-      }
-    }
+    const isMobile = SINGLE_PANE.matches;
+    const activeScreen = isMobile ? ScreenSize.mobile :
+      innerWidth <= MEDIUM_SIZE ? ScreenSize.medium : ScreenSize.large;
 
     const wasScreen = this.activeScreen;
-    const isMobile = activeScreen === ScreenSize.mobile;
-    const isLessThanFloatingLeftSidebar = innerWidth <= FLOATING_LEFT_SIDEBAR_SIZE;
     this.activeScreen = activeScreen;
     this.isMobile = isMobile;
-    this.isLessThanFloatingLeftSidebar = isLessThanFloatingLeftSidebar;
-    this.isFloatingLeftSidebar = activeScreen === ScreenSize.medium && isLessThanFloatingLeftSidebar;
+    this.isLessThanFloatingLeftSidebar = isMobile;
     this.active = isMobile ? this.sizes.handhelds : this.sizes.desktop;
 
     setStore({
       isMobile: this.isMobile,
-      isFloatingLeftSidebar: this.isFloatingLeftSidebar,
       isLessThanFloatingLeftSidebar: this.isLessThanFloatingLeftSidebar,
       active: this.active,
       activeScreen: this.activeScreen

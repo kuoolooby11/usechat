@@ -2568,9 +2568,6 @@ export class AppImManager extends EventListenerBase<{
       if(chatIndex > 0) {
         this.spliceChats(chatIndex, undefined, animate);
         return;
-      } else if(mediaSizes.isFloatingLeftSidebar) {
-        this.selectTab(+!this.tabId, animate);
-        return;
       }
     } else if(chatIndex > 0 && chat.peerId && !isSamePeer) {
       // const firstChat = this.chats[0];

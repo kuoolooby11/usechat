@@ -68,6 +68,19 @@ try {
       mkdirSync(join(tree, file, '..'), {recursive: true});
       writeFileSync(join(tree, file), execFileSync('git', ['show', `${candidate}:${file}`]));
     }
+    // Use the same responsive navigation in the root PWA and Preview.
+    if(channel === 'stable') {
+      const responsiveFiles = [
+        'src/helpers/mediaSizes.ts',
+        'src/scss/variables.scss',
+        'src/scss/mixins/_respondTo.scss',
+        'src/scss/partials/pages/_chats.scss'
+      ];
+      for(const file of responsiveFiles) {
+        writeFileSync(join(tree, file), execFileSync('git', ['show', `${candidate}:${file}`]));
+      }
+      patch('src/lib/appImManager.ts', '      } else if(mediaSizes.isFloatingLeftSidebar) {\n        this.selectTab(+!this.tabId, animate);\n        return;\n', '');
+    }
     patch('src/components/sidebarLeft/tabs/settings.ts', "import {hasDesktopUpdateApi} from '@lib/phantomchat/desktop-api';", '');
     patch('src/components/sidebarLeft/tabs/settings.ts', 'if(hasDesktopUpdateApi()) {', 'if(window.phantomchatChannels) {');
     patch('src/components/sidebarLeft/tabs/settings.ts', "await import('@components/sidebarLeft/tabs/phantomchatDesktopUpdates')", "await import('@components/sidebarLeft/tabs/phantomchatApplicationUpdates')");

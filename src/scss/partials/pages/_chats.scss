@@ -19,6 +19,11 @@
   }
 
   @include respond-to(handhelds) {
+    #main-columns {
+      // Keep focus and viewport changes from scrolling to an offscreen pane.
+      overflow: clip;
+    }
+
     .main-column {
       width: 100%;
       display: flex !important;
