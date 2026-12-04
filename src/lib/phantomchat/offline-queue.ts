@@ -249,6 +249,11 @@ export class OfflineQueue {
 
   /** Called for each queued message that successfully flushes to a relay. */
   private _onFlushed: ((info: FlushedMessage) => void) | null = null;
+  private beforePublish?: (appMessageId: string, rumorId: string) => Promise<void>;
+
+  setBeforePublish(cb: (appMessageId: string, rumorId: string) => Promise<void>): void {
+    this.beforePublish = cb;
+  }
 
   /**
    * Register a handler invoked once per queued message that flushes
@@ -333,9 +338,12 @@ export class OfflineQueue {
       prebuilt ? {rumor: prebuilt.rumor, rumorId: prebuilt.rumorId} : undefined;
     try {
       if(this.relayPool.isConnected()) {
+        if(prebuilt && appMessageId) {
+          await this.beforePublish?.(appMessageId, prebuilt.rumorId);
+        }
         const result = prebuilt ?
           await this.relayPool.rewrapAndPublish(recipientPubkey, prebuilt.rumor, {includeSelf: true}) :
-          await this.relayPool.publish(recipientPubkey, payload);
+          await this.publishPayload(recipientPubkey, payload, appMessageId);
         if(result.successes.length > 0) {
           selfCopyPending = false;
           relayEventId = result.successes[0];
@@ -407,10 +415,19 @@ export class OfflineQueue {
    * copy only while one is still owed (see QueuedMessage.selfCopyPending); a
    * plain retry stays recipient-only, as before.
    */
-  private rewrapQueued(msg: QueuedMessage, rumor: UnsignedEvent): Promise<PublishResult> {
-    return msg.selfCopyPending ?
-      this.relayPool.rewrapAndPublish(msg.to, rumor, {includeSelf: true}) :
-      this.relayPool.rewrapAndPublish(msg.to, rumor);
+  private async rewrapQueued(msg: QueuedMessage, rumor: UnsignedEvent): Promise<PublishResult> {
+    if(!msg.selfCopyPending) return this.relayPool.rewrapAndPublish(msg.to, rumor);
+    if(msg.appMessageId && msg.rumorId) {
+      await this.beforePublish?.(msg.appMessageId, msg.rumorId);
+    }
+    return this.relayPool.rewrapAndPublish(msg.to, rumor, {includeSelf: true});
+  }
+
+  private publishPayload(to: string, payload: string, appMessageId?: string): Promise<PublishResult> {
+    const prepare = this.beforePublish;
+    return appMessageId && prepare ?
+      this.relayPool.publish(to, payload, undefined, (rumorId) => prepare(appMessageId, rumorId)) :
+      this.relayPool.publish(to, payload);
   }
 
   private async doFlush(recipientPubkey: string): Promise<number> {
@@ -454,7 +471,7 @@ export class OfflineQueue {
           }
         } else {
           // First wrap attempt: mint the rumor from plaintext
-          const result = await this.relayPool.publish(msg.to, msg.payload);
+          const result = await this.publishPayload(msg.to, msg.payload, msg.appMessageId);
           successes = result.successes;
           rumorId = result.rumorId;
           rumor = result.rumor;
@@ -600,7 +617,7 @@ export class OfflineQueue {
                 return true;
               }
             } else {
-              const result = await this.relayPool.publish(msg.to, msg.payload);
+              const result = await this.publishPayload(msg.to, msg.payload, msg.appMessageId);
               if(result.successes.length > 0) {
                 if(result.rumor) {
                   msg.rumor = result.rumor;
