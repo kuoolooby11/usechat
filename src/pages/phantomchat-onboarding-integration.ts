@@ -13,7 +13,7 @@ import {isConversationSelected} from '@lib/phantomchat/selected-conversation';
  */
 
 import App from '../config/app';
-import type {EncryptedIdentityRecord} from '../lib/phantomchat/key-storage';
+import type {IdentitySessionProfile} from '../lib/phantomchat/identity-session';
 import type {NostrIdentity} from '../lib/phantomchat/nostr-identity';
 import {PhantomChatBridge} from '../lib/phantomchat/phantomchat-bridge';
 import {PhantomChatOnboarding} from './phantomchat/onboarding';
@@ -82,7 +82,7 @@ export async function mountPhantomChatOnboarding(container: HTMLElement): Promis
   // moving through the heavy init instead of parking at 100%.
   const bootProgress = (window as any).__bootProgress as undefined | ((step: number, total: number, label?: string) => void);
 
-  const handleIdentity = async(record: EncryptedIdentityRecord, identity: NostrIdentity) => {
+  const handleIdentity = async(record: IdentitySessionProfile, identity: NostrIdentity) => {
     if(identityHandled) return;
     identityHandled = true;
     enableSessionSync(async() => { setGroupsSyncStatus('failed'); return false; });

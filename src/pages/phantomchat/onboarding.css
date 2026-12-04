@@ -224,3 +224,29 @@
     0 0 0 3px rgba(48, 128, 255, 0.18),
     0 6px 20px rgba(48, 128, 255, 0.18);
 }
+
+.usechat-auth-form {
+  padding-block: 1.5rem;
+}
+
+.usechat-auth-form label:not(.usechat-auth-check) {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.usechat-auth-form input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 0.625rem;
+  color: var(--primary-text-color);
+  background: var(--surface-color);
+  font-size: 1rem;
+}
+
+.usechat-auth-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}

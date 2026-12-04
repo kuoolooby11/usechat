@@ -105,7 +105,11 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
     this.busy = true;
     try {
       const record = await loadEncryptedIdentity();
-      if(!record || newType === record.protectionType) return;
+      if(!record) {
+        toast('临时登录未保存密钥。请使用记住登录状态后再设置本地解锁。');
+        return;
+      }
+      if(newType === record.protectionType) return;
       const currentSecret = record.protectionType === 'none' ? undefined :
         await this.promptForSecret(record.protectionType);
       if(currentSecret === null) return;

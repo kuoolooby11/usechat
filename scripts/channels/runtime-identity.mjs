@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 
 export async function createDisposableIdentity(page) {
-  await page.getByRole('button', {name: 'Create New Identity', exact: true}).click();
-  await page.getByRole('button', {name: 'Continue', exact: true}).click();
-  await page.getByRole('button', {name: 'Skip', exact: true}).click();
+  const create = page.getByRole('button', {name: /^(创建账号|Create New Identity)$/});
+  const localized = (await create.textContent()) === '创建账号';
+  await create.click();
+  if(localized) {
+    await page.getByLabel('我已妥善备份登录密钥').check();
+    await page.getByRole('button', {name: '进入聊天', exact: true}).click();
+  } else {
+    await page.getByRole('button', {name: 'Continue', exact: true}).click();
+    await page.getByRole('button', {name: 'Skip', exact: true}).click();
+  }
   return identityFingerprint(page);
 }
 

@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import express from 'express';
 import {chromium, expect, type BrowserContext, type Page} from '@playwright/test';
 import {getPublicKey} from 'nostr-tools/pure';
+import {npubEncode} from 'nostr-tools/nip19';
 import {hexToBytes} from 'nostr-tools/utils';
 
 const backup = '12'.repeat(32); // Disposable fixture, never use for a real account.
@@ -93,9 +94,11 @@ async function main() {
   try {
     console.log('Importing a disposable identity in Stable');
     let page = await restart('/?channel=stable');
-    await page.getByRole('button', {name: 'Import Seed Phrase'}).click();
-    await page.locator('.phantomchat-seed-input').first().fill(backup);
-    await page.getByRole('button', {name: 'Skip', exact: true}).click();
+    await page.getByRole('button', {name: '登录', exact: true}).click();
+    await page.getByLabel('个人 ID（npub）').fill(npubEncode(ownPubkey));
+    await page.getByLabel('登录密钥（nsec）', {exact: true}).fill(backup);
+    await page.getByLabel('记住登录状态').check();
+    await page.locator('.usechat-auth-form').getByRole('button', {name: '登录', exact: true}).click();
     await expectChat(page);
     const original = await record(page);
     assert.equal(original.protectionType, 'none');
@@ -116,19 +119,19 @@ async function main() {
     await expect.poll(async() => (await record(page)).protectionType).toBe('pin');
 
     page = await restart('/preview/index.html?channel=preview');
-    await expectLocked(page, 'Enter PIN', sockets);
-    await page.getByRole('button', {name: 'Cancel', exact: true}).click();
-    await expect(page.getByRole('heading', {name: 'Identity locked'})).toBeVisible();
+    await expectLocked(page, '输入PIN', sockets);
+    await page.getByRole('button', {name: '取消', exact: true}).click();
+    await expect(page.getByRole('heading', {name: '账号已锁定'})).toBeVisible();
     assert.deepEqual(sockets, []);
-    await page.getByRole('button', {name: 'Try again'}).click();
+    await page.getByRole('button', {name: '重试'}).click();
     const savedPin = await record(page);
-    await page.getByLabel('Enter PIN').fill('418268');
-    await page.getByRole('button', {name: 'Unlock', exact: true}).click();
-    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toHaveText('Incorrect PIN.');
+    await page.getByLabel('输入PIN').fill('418268');
+    await page.getByRole('button', {name: '解锁', exact: true}).click();
+    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toHaveText('PIN错误，请重试。');
     assert.deepEqual(await record(page), savedPin);
-    await expectLocked(page, 'Enter PIN', sockets);
-    await page.getByLabel('Enter PIN').fill(pin);
-    await page.getByRole('button', {name: 'Unlock', exact: true}).click();
+    await expectLocked(page, '输入PIN', sockets);
+    await page.getByLabel('输入PIN').fill(pin);
+    await page.getByRole('button', {name: '解锁', exact: true}).click();
     await expectChat(page);
 
     await openSecurity(page);
@@ -142,25 +145,25 @@ async function main() {
     await expect.poll(async() => (await record(page)).protectionType).toBe('passphrase');
 
     page = await restart('/?channel=stable');
-    await expectLocked(page, 'Enter passphrase', sockets);
-    await page.getByLabel('Enter passphrase').fill(passphrase.trim());
-    await page.getByRole('button', {name: 'Unlock', exact: true}).click();
-    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toHaveText('Incorrect passphrase.');
-    await page.getByLabel('Enter passphrase').fill(passphrase);
-    await page.getByRole('button', {name: 'Unlock', exact: true}).click();
+    await expectLocked(page, '输入口令', sockets);
+    await page.getByLabel('输入口令').fill(passphrase.trim());
+    await page.getByRole('button', {name: '解锁', exact: true}).click();
+    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toHaveText('口令错误，请重试。');
+    await page.getByLabel('输入口令').fill(passphrase);
+    await page.getByRole('button', {name: '解锁', exact: true}).click();
     await expectChat(page);
 
     page = await restart('/preview/index.html?channel=preview');
-    await expectLocked(page, 'Enter passphrase', sockets);
-    await page.getByRole('button', {name: 'Use a recovery backup'}).click();
+    await expectLocked(page, '输入口令', sockets);
+    await page.getByRole('button', {name: '使用备份恢复'}).click();
     const savedPassphrase = await record(page);
-    await page.getByLabel('Recovery phrase or private key (nsec)').fill('13'.repeat(32));
-    await page.getByRole('button', {name: 'Recover', exact: true}).click();
-    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toContainText('Could not recover');
+    await page.getByLabel('助记词或登录密钥（nsec）').fill('13'.repeat(32));
+    await page.getByRole('button', {name: '恢复', exact: true}).click();
+    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toContainText('无法恢复');
     assert.deepEqual(await record(page), savedPassphrase);
     assert.deepEqual(sockets, []);
-    await page.getByLabel('Recovery phrase or private key (nsec)').fill(backup);
-    await page.getByRole('button', {name: 'Recover', exact: true}).click();
+    await page.getByLabel('助记词或登录密钥（nsec）').fill(backup);
+    await page.getByRole('button', {name: '恢复', exact: true}).click();
     await expectChat(page);
     assert.equal((await record(page)).npub, original.npub);
 
