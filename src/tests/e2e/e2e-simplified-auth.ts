@@ -8,7 +8,6 @@ import express from 'express';
 import {chromium, expect, type BrowserContext, type Page} from '@playwright/test';
 import {decode} from 'nostr-tools/nip19';
 import {getPublicKey} from 'nostr-tools/pure';
-import {hexToBytes} from 'nostr-tools/utils';
 import {assertOfflineMessage, writeOfflineMessage} from '../../../scripts/channels/runtime-identity.mjs';
 
 const welcome = (page: Page) => page.getByRole('heading', {name: '欢迎使用 UseChat'});
@@ -31,8 +30,8 @@ async function expectChat(page: Page, pubkey: string) {
 async function signOut(page: Page) {
   await page.locator('.sidebar-tools-button:visible').first().click();
   await page.locator('.btn-menu-item:visible').filter({hasText: 'Settings'}).first().click();
-  await page.locator('.slider-tab:visible .btn-menu-toggle').last().click();
-  await page.locator('.btn-menu-item:visible').getByText('退出登录', {exact: true}).click();
+  await page.locator('.settings-container:visible .btn-menu-toggle').first().click();
+  await page.locator('.btn-menu-item:visible').filter({hasText: '退出登录'}).first().click();
   await page.getByRole('button', {name: '退出登录', exact: true}).click();
   await expect(welcome(page)).toBeVisible({timeout: 30000});
 }
@@ -104,7 +103,7 @@ async function main() {
     await expect(keyField).toHaveAttribute('type', 'password');
     await expect(page.getByRole('button', {name: '进入聊天'})).toBeDisabled();
     await page.getByRole('button', {name: '复制个人 ID'}).click();
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), npub);
+    await expect.poll(() => page.evaluate(async expected => await navigator.clipboard.readText() === expected, npub)).toBe(true);
     await page.getByRole('button', {name: '查看密钥'}).click();
     const nsec = await keyField.inputValue();
     const secret = decode(nsec);
@@ -114,7 +113,7 @@ async function main() {
     const hex = Buffer.from(secret.data).toString('hex');
     const pubkey = publicKey.data;
     await page.getByRole('button', {name: '复制登录密钥'}).click();
-    assert.ok(await page.evaluate(() => navigator.clipboard.readText()) === nsec, 'copy login key');
+    await expect.poll(() => page.evaluate(async expected => await navigator.clipboard.readText() === expected, nsec)).toBe(true);
     await page.getByRole('button', {name: '隐藏密钥'}).click();
     assert.equal(await keyField.inputValue(), '');
     await page.getByLabel('我已妥善备份登录密钥').check();
@@ -135,7 +134,7 @@ async function main() {
     await fillLogin(page, npub, 'invalid');
     await login.getByRole('button', {name: '登录', exact: true}).click();
     await expect(login.getByRole('status')).toContainText('登录密钥无效');
-    await fillLogin(page, npub, getPublicKey(hexToBytes('13'.repeat(32))));
+    await fillLogin(page, npub, '13'.repeat(32));
     await login.getByRole('button', {name: '登录', exact: true}).click();
     await expect(login.getByRole('status')).toContainText('与个人 ID 不匹配');
     await fillLogin(page, npub, nsec);

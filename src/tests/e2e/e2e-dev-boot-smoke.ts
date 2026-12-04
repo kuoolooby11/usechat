@@ -15,7 +15,7 @@
  *
  * The test boots a fresh incognito context against the running Vite dev
  * server at `localhost:8080` and asserts:
- *   - onboarding mounts (CREATE NEW IDENTITY button visible)
+ *   - onboarding mounts (创建账号 button visible)
  *   - no compromise alert overlay is present
  *   - no "Cannot access <X> before initialization" console errors
  *   - no "Failed to mount onboarding" console errors
@@ -67,7 +67,7 @@ async function main(): Promise<void> {
     // short-circuit we saw before the fix. 30s covers first-boot Vite compile
     // on a cold cache.
     await page.waitForSelector(
-      'button:has-text("Create New Identity"), button:has-text("CREATE NEW IDENTITY"), .sidebar-header, #page-chats',
+      'button:has-text("创建账号"), .sidebar-header, #page-chats',
       {timeout: 30_000}
     );
   } catch(err) {
