@@ -7,13 +7,15 @@ import {
   unwrapV2,
   rewrapV2,
   rewrapV2WithSelf,
+  rewrapNip17Message,
+  unwrapNip17Message,
   wrapEditV2,
   wrapReceiptV2,
   isV2Event,
   isLegacyWrap,
   clearConversationKeyCache
 } from '@lib/phantomchat/nostr-crypto';
-import {generateSecretKey, getPublicKey, getEventHash, verifyEvent} from 'nostr-tools/pure';
+import {generateSecretKey, getPublicKey, getEventHash, verifyEvent, finalizeEvent} from 'nostr-tools/pure';
 
 describe('PhantomChat Protocol v2 (AES-256-GCM)', () => {
   // Generate fresh keys per test to avoid shared cache state
@@ -94,6 +96,45 @@ describe('PhantomChat Protocol v2 (AES-256-GCM)', () => {
   });
 
   describe('wrapV2 / unwrapV2', () => {
+    it('rejects unsigned legacy v2 and invalid signatures on receipt', async() => {
+      const {skA, pkB, skB} = freshKeys();
+      const {event, rumor} = await wrapV2(skA, pkB, 'message from its actual author');
+      const {key} = await getSymmetricKey(skA, pkB);
+      const {sig, ...unsigned} = JSON.parse(await decryptV2(event.content, key));
+      for(const inner of [unsigned, {...unsigned, sig: '00'.repeat(sig.length / 2)}]) {
+        const content = await encryptV2(JSON.stringify(inner), key);
+        const envelope = finalizeEvent({
+          kind: event.kind, created_at: event.created_at, tags: event.tags, content
+        }, generateSecretKey());
+        await expect(unwrapV2(envelope, skB)).rejects.toMatchObject({code: 'rumor_sig', deterministic: true});
+      }
+
+      // An old local outgoing queue entry can keep its ID under a signed NIP-17 seal.
+      expect(unsigned.id).toBe(rumor.id);
+      const legacy = rewrapNip17Message(skA, pkB, unsigned);
+      expect(unwrapNip17Message(legacy[0], skB)).toMatchObject({id: rumor.id, pubkey: rumor.pubkey});
+      expect(unwrapNip17Message(legacy[1], skA)).toMatchObject({id: rumor.id, pubkey: rumor.pubkey});
+    });
+
+    it('requires the original sender signature when rewrapping an authenticated message', async() => {
+      const {skA, pkA, pkB, skB} = freshKeys();
+      const {rumor, rumorId, selfEvent} = await wrapV2(skA, pkB, 'original signed message');
+      await expect(rewrapV2(skB, pkA, rumor)).rejects.toMatchObject({code: 'pubkey_binding'});
+      expect(() => rewrapNip17Message(skB, pkA, rumor)).toThrow();
+
+      // Signing under a different key never authenticates the claimed author,
+      // even if the object came from the trusted outgoing wrap path.
+      const {rumor: otherRumor} = await wrapV2(skB, pkA, 'another signed message');
+      const tampered = {...rumor, sig: otherRumor.sig};
+      await expect(rewrapV2(skA, pkB, tampered)).rejects.toMatchObject({code: 'rumor_sig'});
+      expect(() => rewrapNip17Message(skA, pkB, tampered)).toThrow();
+
+      const otherDeviceKey = Uint8Array.from(skA);
+      clearConversationKeyCache();
+      await getSymmetricKey(otherDeviceKey, pkB);
+      expect(await unwrapV2(selfEvent, otherDeviceKey)).toMatchObject({id: rumorId, pubkey: pkA});
+    });
+
     it('produces kind 1059 event', async() => {
       const {skA, pkB} = freshKeys();
       const {event} = await wrapV2(skA, pkB, 'test message');

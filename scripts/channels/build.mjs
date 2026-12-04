@@ -55,14 +55,15 @@ try {
         writeFileSync(target, text.replaceAll('k_build', 'k_build_preview'));
       }
     }
-    // Share the channel UI with pinned Stable without promoting its app code.
+    // Share the channel UI and sender authentication fix with pinned Stable.
     // Every file listed here must be ABSENT at stableRef (or explicitly
     // approved for this exact pair), because the copy replaces whatever the
     // pinned tree has; a file Stable does not have yet is how the shared tab's
     // imports resolve there at all.
     const sharedChannelFiles = [
       'src/components/sidebarLeft/tabs/phantomchatApplicationUpdates.ts',
-      'src/lib/phantomchat/update-channel-choice.ts'
+      'src/lib/phantomchat/update-channel-choice.ts',
+      'src/lib/phantomchat/nostr-crypto.ts'
     ];
     for(const file of sharedChannelFiles) {
       mkdirSync(join(tree, file, '..'), {recursive: true});

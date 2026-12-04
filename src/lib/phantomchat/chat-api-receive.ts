@@ -441,6 +441,8 @@ export async function handleRelayMessage(
 
   // 4. Self-echo handling (multi-device)
   if(msg.from === ctx.ownId) {
+    // Relay and direct ingress authenticate the inner author before assigning
+    // msg.from. An envelope addressed to this account alone is not a self echo.
     return handleSelfEcho(msg, ctx);
   }
 
