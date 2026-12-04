@@ -37,7 +37,7 @@ async function main() {
       createUser(browser, 'userB', 'Bob-First', relay, {})
     ]);
     await Promise.all([A, B].map(({page}) =>
-      page.waitForFunction(() => !!window.appImManager?.setPeer, undefined, {timeout: 60000})
+      page.waitForFunction(() => !!window.appImManager?.chat, undefined, {timeout: 60000})
     ));
     await linkContacts(A, B);
 
