@@ -6,14 +6,13 @@ $border-radius-huge: 16px;
 
 $hover-alpha: .08;
 
-//$small-screen: 720px;
 $small-screen: 600px;
-//$small-screen: 900px;
+// Match the single-pane media query in src/helpers/mediaSizes.ts.
+$wide-screen: 960px;
 $medium-screen: 1275px;
 $large-screen: 1680px;
 //$large-screen: 16800px;
 
-$floating-left-sidebar: 925px;
 $messages-container-width: 100%;
 
 $chat-input-size: 3.375rem;

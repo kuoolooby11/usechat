@@ -2,6 +2,11 @@
   "stableRef": "2cee0bba600e6918a0c3f0bffc5ba0910e8214d0",
   "stableVersion": "1.1.106",
   "compatibilityApprovals": {
+    "src/helpers/mediaSizes.ts": {
+      "stable": "fd1b57e063b611c5e3a917cb98e4f39d15d30cd26e90556c3452f493c0c032fd",
+      "preview": "75bf65c966ad744db22cd16ff7e914eea0b21ad1fab80123bed89d697176bd85",
+      "reason": "Responsive pane navigation only. Uses the existing chat list and back navigation and changes no persisted data or protocol. Requires independent content review."
+    },
     "src/components/sortedDialogList.ts": {
       "stable": "dad45f3fd20af6be70984d713311996deb8a6a500f6d0fcf957e464be8e0af84",
       "reason": " Empty-pane lifecycle: expose the virtual list's existing per-fetch readiness signal and reconcile artwork on folder activation. Presentation only; no persisted state, schema, protocol or loading-animation changes. Independent exact-head review required.",
@@ -299,7 +304,7 @@
     },
     "src/lib/appImManager.ts": {
       "stable": "79f1ec4ecc6537f7e427a1edacf53d1c97df672414a5287cdbd6a88dba495c3c",
-      "preview": "79f1ec4ecc6537f7e427a1edacf53d1c97df672414a5287cdbd6a88dba495c3c",
+      "preview": "a622624f7fcddf973b06ebd74590fef6c26dbba8d8cd3c57e822f067bc763c52",
       "reason": "Selected-chat read-state UI only: mobile Back hides the retained pane and restores unread counts; re-entry clears them using existing monotonic read cursors and the existing Worker bridge. No new store, schema, identity, key, or wire-format change. Routes pasted and dropped files into the composer attachment tray when the open chat is a PhantomChat peer, after the existing open-popup check. Every other chat keeps the existing PopupNewMedia handling; no storage format, database or IPC change. Requires independent content review."
     },
     "src/lib/appManagers/appUsersManager.ts": {
