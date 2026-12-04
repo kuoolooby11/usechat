@@ -7,7 +7,7 @@ const fixtures = vi.hoisted(() => ({
 }));
 vi.mock('@lib/phantomchat/key-storage', () => ({
   loadEncryptedIdentity: fixtures.load,
-  readIdentitySessionRevision: async() => undefined,
+  readIdentitySessionRevision: async(): Promise<undefined> => undefined,
   startIdentitySession: fixtures.start,
   generateBrowserScopedKey: async() => ({}),
   encryptKeys: async() => ({iv: new Uint8Array(12), ciphertext: new ArrayBuffer(1)})
