@@ -244,8 +244,8 @@
     },
     "src/pages/phantomchat-onboarding-integration.ts": {
       "stable": "5dcb137562b5fa7002b281bd18dc1133fc1137691709cce38ab4b1b23f85cf00",
-      "preview": "6f31ac4a0dde92ff70e69a83173a7616d1636b52b10f377f7f1decd469f28576",
-      "reason": "PR494 automatic sync recovery: bounded network/read attempts, cancellation fences, capped retries and throttled socket recovery. Cached groups/drafts remain intact; verified unapplied deltas retain per-peer send guards. Removes manual Retry and offline queue feedback. No persistent schema, identity, encryption or CRDT payload changes. Independent exact-head review required. Account catalog: additive account-scoped cache and optional folder/archive revision fields; existing group/identity/message database versions and wire records remain readable. Per-device encrypted shards preserve offline edits and permanent deletion proofs; both clients require catalog-capable Preview. Existing sync/send recovery remains guarded. Unit and real Linux Electron/PWA convergence plus old-frontend group-store reopening are required before publication; independent exact-head review requested. Catalog convergence repair: additive cache/wire format unchanged. Successful catalog reads repair missing or misplaced worker dialog rows and remove only orphan dialog projections after a fresh group-store recheck, independently of legacy metadata availability; history, records, identity and drafts remain intact. Synthetic group/session peers bypass Telegram channel pts polling; relay catch-up remains unchanged. Revision-zero folder migration retains existing legacy local modification/publication stamps. Unit regressions and real Linux Electron/PWA acceptance required; independent exact-head review requested. PR515: wires tagged shard reads and enables sharding only for the max-wins, tombstone-free read-state domain; no schema, identity or encryption change. Starts networking and chat only with a successfully unlocked identity. Uses that same in-memory identity for profile signing; the Stable backport preserves its own chat and sync implementations."
+      "preview": "378fb39c4054a9f82b14b23609f136463b95f4be14e07779164c5b8fcf043e1e",
+      "reason": "PR494 automatic sync recovery: bounded network/read attempts, cancellation fences, capped retries and throttled socket recovery. Cached groups/drafts remain intact; verified unapplied deltas retain per-peer send guards. Removes manual Retry and offline queue feedback. No persistent schema, identity, encryption or CRDT payload changes. Independent exact-head review required. Account catalog: additive account-scoped cache and optional folder/archive revision fields; existing group/identity/message database versions and wire records remain readable. Per-device encrypted shards preserve offline edits and permanent deletion proofs; both clients require catalog-capable Preview. Existing sync/send recovery remains guarded. Unit and real Linux Electron/PWA convergence plus old-frontend group-store reopening are required before publication; independent exact-head review requested. Catalog convergence repair: additive cache/wire format unchanged. Successful catalog reads repair missing or misplaced worker dialog rows and remove only orphan dialog projections after a fresh group-store recheck, independently of legacy metadata availability; history, records, identity and drafts remain intact. Synthetic group/session peers bypass Telegram channel pts polling; relay catch-up remains unchanged. Revision-zero folder migration retains existing legacy local modification/publication stamps. Unit regressions and real Linux Electron/PWA acceptance required; independent exact-head review requested. PR515: wires tagged shard reads and enables sharding only for the max-wins, tombstone-free read-state domain; no schema, identity or encryption change. Starts networking and chat only with a successfully unlocked identity. Uses that same in-memory identity for profile signing; the Stable backport preserves its own chat and sync implementations. Consumes only public identity metadata plus the separately authenticated in-memory identity. The messaging, sync and crypto paths are unchanged."
     },
     "src/components/autonomousDialogList/base.ts": {
       "stable": "c6fda43198d2a012cbc2c3eee21426f39e369589960f76527593c9906a9a9a8e",
@@ -584,8 +584,8 @@
     },
     "src/components/sidebarLeft/tabs/settings.ts": {
       "stable": "d6d40466f109b248575be83201096e3fcfa0d478f3055e978ef6b9ba568753eb",
-      "preview": "62e558787f1aee0d0c4af7472ef87e37a53fce9c5c05f0797ffc770ddc763fcc",
-      "reason": "Removed again by #410: External AI, Local PC access and Providers come back later in a new design. Removing desktop-only code adds no storage, schema or database change; the #276 rows recorded that it never wrote any. Voice Models454: desktop-only TTS/STT settings and model selectors. Credentials and overrides live in a separate Electron-main encrypted file; no shared identity, IndexedDB or contact-pref schema changes. Remote model-only NIP-17 controls carry the existing local-tools discard tag for old clients/engines; no credentials cross the relay. Independent content review is required. Specialized Models: desktop-only settings menu holding Decision Model, Voice Models and a new Embeddings screen on one UI kit. Embeddings key lives in a separate Electron-main safeStorage file (embeddings.json); no IndexedDB, localStorage, identity, contact-pref or wire-format change. Bridge gains embeddings.check and persona.memory.refresh (verdicts and counts only, no secrets). Plus a capability-gated Desktop row: it is only appended when the desktop reports at least one presence capability, so the PWA (no bridge) and a desktop without a tray show nothing. Presentation only."
+      "preview": "8f7341be21e103f104cdd822475f7e985d1bafc2cf8b325198eff7ad804c5b3d",
+      "reason": "Removed again by #410: External AI, Local PC access and Providers come back later in a new design. Removing desktop-only code adds no storage, schema or database change; the #276 rows recorded that it never wrote any. Voice Models454: desktop-only TTS/STT settings and model selectors. Credentials and overrides live in a separate Electron-main encrypted file; no shared identity, IndexedDB or contact-pref schema changes. Remote model-only NIP-17 controls carry the existing local-tools discard tag for old clients/engines; no credentials cross the relay. Independent content review is required. Specialized Models: desktop-only settings menu holding Decision Model, Voice Models and a new Embeddings screen on one UI kit. Embeddings key lives in a separate Electron-main safeStorage file (embeddings.json); no IndexedDB, localStorage, identity, contact-pref or wire-format change. Bridge gains embeddings.check and persona.memory.refresh (verdicts and counts only, no secrets). Plus a capability-gated Desktop row: it is only appended when the desktop reports at least one presence capability, so the PWA (no bridge) and a desktop without a tray show nothing. Presentation only. Labels the existing sign-out command in Chinese. The separate confirmed reset flow is unaffected."
     },
     "src/components/sidebarRight/tabs/editContact.ts": {
       "stable": "dc47d392be5630b7e116fb57a0f285cc910d31507392d6a24fe32bc65945818c",
@@ -1069,8 +1069,8 @@
     },
     "src/components/popups/logOut.ts": {
       "stable": "5d56d6179a3cbb5325a66e8ebc080f8fce0b3fd2a24408c3006d65ec9c65f9a8",
-      "preview": "1897ba16a4a5819d6393db4b1ebda1e7caf12148a7bf791d7d4be45b3de8ea80",
-      "reason": "#480/#481: arms the existing safety reload before the wipe instead of after it. No storage reads or writes change."
+      "preview": "a83b1d478b1c471cd0f0363ab79ca4042aeca22390952168989af71bc6cde7f2",
+      "reason": "#480/#481: arms the existing safety reload before the wipe instead of after it. No storage reads or writes change. Sign-out confirms credential removal and leaves existing history and caches in place. Uses the same atomic identity cleanup on both bundled channels."
     },
     "src/components/popups/resetLocalData.ts": {
       "stable": "1b3866509ed958b820d0fee28178ed21ff516241700d6a8f177bfa037ef68c5f",
@@ -1089,8 +1089,8 @@
     },
     "src/lib/phantomchat/key-storage.ts": {
       "stable": "fc7c8a186eb02820fbfc9c50298be1ea9eb2d5a32298cfe4e6fb5a06c5a5aee6",
-      "preview": "588aa7650ea52fd70bcb899f11e0446daa02d67430e9999140970db0e5b6f205",
-      "reason": "#480/#481: the IndexedDB opener passes its handle through closeOnVersionChange(), which only sets onversionchange to close the connection (and drop the cached handle). No database name, version, store, key, index or row format change. A Stable tab sharing the origin is unaffected; a Preview connection now yields to a delete/upgrade instead of blocking it. Atomically updates the existing identity and browser-key stores with a record revision check. Keeps database version, indices, identity fields and the PBKDF2 work factor. Both bundled channels share this implementation."
+      "preview": "a35ee61c1a6d863f23127ca1c2fad401f0dca1ded13a535bc1f8e1d97f8941c3",
+      "reason": "#480/#481: the IndexedDB opener passes its handle through closeOnVersionChange(), which only sets onversionchange to close the connection (and drop the cached handle). No database name, version, store, key, index or row format change. A Stable tab sharing the origin is unaffected; a Preview connection now yields to a delete/upgrade instead of blocking it. Atomically updates the existing identity and browser-key stores with a record revision check. Keeps database version, indices, identity fields and the PBKDF2 work factor. Both bundled channels share this implementation. Uses existing identity, legacy identity and browser-key stores in one transaction. Adds a public profile-owner record under a distinct key. Existing versions read only current and browser-key rows. Exit preserves all history DBs and invalidates stale concurrent login transactions."
     },
     "src/lib/phantomchat/message-requests.ts": {
       "stable": "b25d46e673e5a221df770bc5e75d214b95536e802b7bdbc136ab12d56bce1dc2",
@@ -1279,13 +1279,13 @@
     },
     "src/components/sidebarLeft/tabs/phantomchatSecurity.ts": {
       "stable": "0ca42a4f4d772976802051ce354438dc6987da9b337df9f897e8fc0f2e27b84a",
-      "preview": "d42ccf04c5480fa772d5bf0d8e8911016a64f8a205473fb3e39ee4584a8aaadc",
-      "reason": "Requires the current credential before rewrapping, masks credentials and verifies recovery against the stored public identity. Uses the same protection kinds and encrypted record schema."
+      "preview": "5bde91b643aed39af24a937019dbaf6ced9c2a45068d8ea71f74ef1a57138f2e",
+      "reason": "Requires the current credential before rewrapping, masks credentials and verifies recovery against the stored public identity. Uses the same protection kinds and encrypted record schema. Provides a message for transient sessions without a saved credential. The PIN, passphrase and recovery formats remain the same."
     },
     "src/components/sidebarLeft/tabs/phantomchatSeedPhrase.ts": {
       "stable": "20d968f2db5c7315b6c3e1ef82ad46a48f622f8258d673e4445a1e837387f040",
-      "preview": "158f288df110c145617314fc5a5829b7a1ec8ac08f52bdb201e59348ae37c014",
-      "reason": "Selects the authentication path from the persisted record, masks PIN entry and preserves exact passphrase whitespace. Read-only."
+      "preview": "69a95642e0ddd37cc2a35c574feac1087cbc9d2c045e3c019060f18e937ab153",
+      "reason": "Selects the authentication path from the persisted record, masks PIN entry and preserves exact passphrase whitespace. Read-only. Shows the existing public ID and login key through the existing protection checks. An optional mnemonic is shown on demand. Does not write stored state."
     },
     "src/lib/phantomchat/identity-protection.ts": {
       "stable": "absent",
@@ -1294,13 +1294,23 @@
     },
     "src/pages/phantomchat/onboarding.ts": {
       "stable": "c84605b9d10cd55e6cc6ded295805f60a23a4f1a72e9c8b1a342fb2026c8a688",
-      "preview": "fba2831bb45eb9c65d950d66a157815f3039014d693f6e48ea29db92e045bb86",
-      "reason": "Read-only unlock and cancel flow until the credential or matching recovery backup is verified. Atomic browser-key setup preserves existing version and key names. Both bundled channels can unlock the protected records."
+      "preview": "beaab8456bc7528ba5dc8f7eb15f848da92180aab1ec162eed4de32d474002c5",
+      "reason": "Read-only unlock and cancel flow until the credential or matching recovery backup is verified. Atomic browser-key setup preserves existing version and key names. Both bundled channels can unlock the protected records. New credential and backup presentation over the same Nostr keys and protection types. Remembered sessions keep the existing ciphertext format. Temporary sessions write only public profile ownership."
     },
     "src/stores/phantomchatIdentity.ts": {
       "stable": "3e1009429f25e29622c475bcd5478db64036d139ba519e2e9c5b44f7da34e606",
       "preview": "cdcf43b6246fda775db44b111e252aaf4fd496bdb6dcd9f603092672e9ead3c6",
       "reason": "Updates the in-memory protection type after a committed change; no persisted state changes."
+    },
+    "src/components/sidebarLeft/tabs/privacyAndSecurity.ts": {
+      "stable": "769265139e0ca4e06ea5de86f4a68b4a67ce78265293b6fa7a593ebdeb34dd8e",
+      "preview": "9f196fa1d221b20baa9e9b7247b9a8efad393e100cb3b981664872aebb042974",
+      "reason": "Relabels the existing identity backup entry only."
+    },
+    "src/lib/phantomchat/identity-session.ts": {
+      "stable": "absent",
+      "preview": "02321a13dcf2ba901c5e00f75bca30f26ef96b015adb64a720b5eade7ad5abd2",
+      "reason": "Keeps transient identities in page memory. Broadcasts a secret-free sign-out across both channels and clears the live transport."
     }
   }
 }
