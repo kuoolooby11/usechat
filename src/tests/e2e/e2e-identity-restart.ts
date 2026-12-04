@@ -21,7 +21,7 @@ async function openSecurity(page: Page) {
   }).first();
   await page.locator('.sidebar-tools-button:visible').first().click();
   await page.locator('.btn-menu-item:visible').filter({hasText: 'Settings'}).first().click();
-  await row('Privacy and Security').click();
+  await row('Privacy & Security').click();
   await row('PIN / Passphrase').click();
   await expect(page.locator('.phantomchat-security-settings:visible')).toBeVisible();
 }
@@ -69,6 +69,7 @@ async function main() {
   async function restart(path: string) {
     await context?.close();
     sockets.length = 0;
+    console.log('Launching Chromium at', path);
     context = await chromium.launchPersistentContext(profile, {
       executablePath: process.env.CHROMIUM_PATH,
       viewport: {width: 1366, height: 900}
@@ -90,13 +91,10 @@ async function main() {
     return page;
   }
   try {
+    console.log('Importing a disposable identity in Stable');
     let page = await restart('/?channel=stable');
     await page.getByRole('button', {name: 'Import Seed Phrase'}).click();
-    await page.locator('.phantomchat-seed-input').first().evaluate((input, key) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData('text/plain', key);
-      input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}));
-    }, backup);
+    await page.locator('.phantomchat-seed-input').first().fill(backup);
     await page.getByRole('button', {name: 'Skip', exact: true}).click();
     await expectChat(page);
     const original = await record(page);
@@ -110,7 +108,7 @@ async function main() {
     page = await restart('/?channel=stable');
     await expectChat(page);
     await openSecurity(page);
-    await page.getByText('PIN (6 digits)', {exact: true}).click();
+    await page.locator('.phantomchat-security-settings .row:visible').filter({hasText: 'PIN (6 digits)'}).click();
     let prompt = page.locator('.prompt-dialog');
     await prompt.locator('input').nth(0).fill(pin);
     await prompt.locator('input').nth(1).fill(pin);
@@ -126,7 +124,7 @@ async function main() {
     const savedPin = await record(page);
     await page.getByLabel('Enter PIN').fill('418268');
     await page.getByRole('button', {name: 'Unlock', exact: true}).click();
-    await expect(page.getByRole('status')).toHaveText('Incorrect PIN.');
+    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toHaveText('Incorrect PIN.');
     assert.deepEqual(await record(page), savedPin);
     await expectLocked(page, 'Enter PIN', sockets);
     await page.getByLabel('Enter PIN').fill(pin);
@@ -134,7 +132,7 @@ async function main() {
     await expectChat(page);
 
     await openSecurity(page);
-    await page.getByText('Passphrase', {exact: true}).click();
+    await page.locator('.phantomchat-security-settings .row:visible').filter({has: page.getByText('Passphrase', {exact: true})}).click();
     prompt = page.locator('.prompt-dialog');
     await prompt.locator('input').fill(pin);
     await prompt.getByRole('button', {name: 'Confirm', exact: true}).click();
@@ -147,7 +145,7 @@ async function main() {
     await expectLocked(page, 'Enter passphrase', sockets);
     await page.getByLabel('Enter passphrase').fill(passphrase.trim());
     await page.getByRole('button', {name: 'Unlock', exact: true}).click();
-    await expect(page.getByRole('status')).toHaveText('Incorrect passphrase.');
+    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toHaveText('Incorrect passphrase.');
     await page.getByLabel('Enter passphrase').fill(passphrase);
     await page.getByRole('button', {name: 'Unlock', exact: true}).click();
     await expectChat(page);
@@ -158,7 +156,7 @@ async function main() {
     const savedPassphrase = await record(page);
     await page.getByLabel('Recovery phrase or private key (nsec)').fill('13'.repeat(32));
     await page.getByRole('button', {name: 'Recover', exact: true}).click();
-    await expect(page.getByRole('status')).toContainText('Could not recover');
+    await expect(page.locator('.phantomchat-onboarding form').getByRole('status')).toContainText('Could not recover');
     assert.deepEqual(await record(page), savedPassphrase);
     assert.deepEqual(sockets, []);
     await page.getByLabel('Recovery phrase or private key (nsec)').fill(backup);
