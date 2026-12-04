@@ -200,7 +200,7 @@ export class PhantomChatOnboarding {
       if(id) {
         try {
           if(!npub.startsWith('npub1') || decodePubkey(npub).length !== 64) throw new Error('Invalid npub');
-        } catch {
+        } catch{
           status.textContent = '请输入有效的个人 ID（npub）。';
           return;
         }

@@ -50,7 +50,7 @@ export default class AppPhantomChatSeedPhraseTab extends SliderSuperTab {
       if(this.revision !== revision) return;
       if(!identity) throw new Error('Identity unavailable');
       this.showBackup(identity.nsec, identity.mnemonic, status);
-    } catch {
+    } catch{
       status.textContent = '无法读取身份备份，请重试。';
     }
   }
@@ -81,7 +81,7 @@ export default class AppPhantomChatSeedPhraseTab extends SliderSuperTab {
       try {
         const identity = await pending;
         if(this.revision === revision) this.showBackup(identity.nsec, identity.mnemonic, status);
-      } catch {
+      } catch{
         if(this.revision === revision) status.textContent = isPin ? 'PIN 错误，请重试。' : '口令错误，请重试。';
       } finally {
         confirm.disabled = false;
@@ -125,7 +125,7 @@ export default class AppPhantomChatSeedPhraseTab extends SliderSuperTab {
     try {
       await navigator.clipboard.writeText(value);
       status.textContent = '已复制';
-    } catch {
+    } catch{
       status.textContent = '复制失败，请手动复制。';
     }
   }
