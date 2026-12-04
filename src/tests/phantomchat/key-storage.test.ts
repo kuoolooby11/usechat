@@ -8,8 +8,12 @@ import {
   decryptKeys,
   saveEncryptedIdentity,
   loadEncryptedIdentity,
+  loadBrowserKey,
+  commitIdentityProtection,
   deleteEncryptedIdentity
 } from '@lib/phantomchat/key-storage';
+import {changeIdentityProtection, recoverIdentity, unlockIdentity} from '@lib/phantomchat/identity-protection';
+import {importFromMnemonic, importFromNsec} from '@lib/phantomchat/nostr-identity';
 
 describe('key-storage', () => {
   describe('generateBrowserScopedKey', () => {
@@ -153,5 +157,37 @@ describe('key-storage', () => {
       const decrypted = await decryptKeys(loaded!.iv, loaded!.encryptedKeys, key);
       expect(decrypted).toEqual(originalData);
     });
+  });
+
+  it('unlocks legacy PINs and commits recovery without overwriting a newer revision', async() => {
+    await deleteEncryptedIdentity();
+    const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    const identity = importFromMnemonic(phrase);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const {iv, ciphertext} = await encryptKeys({seed: phrase, nsec: identity.nsec}, await deriveKeyFromPin('0472', salt));
+    const legacy = {id: 'current' as const, npub: identity.npub, protectionType: 'pin' as const, salt, iv,
+      encryptedKeys: ciphertext, createdAt: 10, displayName: 'Fixture'};
+    const snapshot = ({iv, encryptedKeys, salt, ...metadata}: typeof legacy | Awaited<ReturnType<typeof loadEncryptedIdentity>>) => ({
+      ...metadata, iv: Array.from(iv), encryptedKeys: Array.from(new Uint8Array(encryptedKeys)), salt: salt && Array.from(salt)
+    });
+    await commitIdentityProtection(legacy, null);
+    expect(await loadBrowserKey()).toBeNull();
+    await expect(unlockIdentity(legacy, '0473')).rejects.toThrow();
+    expect(snapshot(await loadEncryptedIdentity())).toEqual(snapshot(legacy));
+    expect((await unlockIdentity(legacy, '0472')).npub).toBe(identity.npub);
+    expect(() => recoverIdentity(legacy, importFromNsec('13'.repeat(32)).nsec)).toThrow();
+    expect(recoverIdentity(legacy, phrase).npub).toBe(identity.npub);
+    const passphrase = '  driftwood and moss  ';
+    const protectedRecord = await changeIdentityProtection(legacy, identity, 'passphrase', passphrase);
+    await expect(unlockIdentity(protectedRecord, passphrase.trim())).rejects.toThrow();
+    expect((await unlockIdentity(protectedRecord, passphrase)).npub).toBe(identity.npub);
+    await expect(changeIdentityProtection(legacy, identity, 'none')).rejects.toThrow();
+    expect(await loadBrowserKey()).toBeNull();
+    expect(snapshot(await loadEncryptedIdentity())).toEqual(snapshot(protectedRecord));
+    const recovered = await changeIdentityProtection(protectedRecord, recoverIdentity(protectedRecord, identity.nsec), 'none');
+    expect((await unlockIdentity(recovered)).npub).toBe(identity.npub);
+    expect(recovered.displayName).toBe('Fixture');
+    expect(recovered.createdAt).toBe(10);
+    expect((await loadBrowserKey())?.extractable).toBe(false);
   });
 });

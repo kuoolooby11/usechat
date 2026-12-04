@@ -1,0 +1,97 @@
+--- a/src/lib/rootScope.ts
++++ b/src/lib/rootScope.ts
+@@ -249,7 +249,7 @@
+   'phantomchat_identity_loaded': {npub: string, displayName?: string, nip05?: string, picture?: string, about?: string, website?: string, lud16?: string, banner?: string, protectionType: 'none' | 'pin' | 'passphrase'},
+   'phantomchat_identity_locked': void,
+   'phantomchat_identity_unlocked': {npub: string},
+-  'phantomchat_identity_updated': {displayName?: string, nip05?: string, picture?: string, about?: string, website?: string, lud16?: string, banner?: string},
++  'phantomchat_identity_updated': {protectionType?: 'none' | 'pin' | 'passphrase', displayName?: string, nip05?: string, picture?: string, about?: string, website?: string, lud16?: string, banner?: string},
+   'phantomchat_peer_profile_updated': {peerId: PeerId, pubkey: string, profile: import('./phantomchat/nostr-profile').NostrProfile},
+
+   'phantomchat_mesh_peer_connected': {pubkey: string; latency: number},
+--- a/src/pages/phantomchat-onboarding-integration.ts
++++ b/src/pages/phantomchat-onboarding-integration.ts
+@@ -13,8 +13,8 @@
+  */
+
+ import App from '../config/app';
+-import {loadEncryptedIdentity, loadBrowserKey, decryptKeys} from '../lib/phantomchat/key-storage';
+-import {importFromStored} from '../lib/phantomchat/nostr-identity';
++import type {EncryptedIdentityRecord} from '../lib/phantomchat/key-storage';
++import type {NostrIdentity} from '../lib/phantomchat/nostr-identity';
+ import {PhantomChatBridge} from '../lib/phantomchat/phantomchat-bridge';
+ import {PhantomChatOnboarding} from './phantomchat/onboarding';
+ import {ChatAPI} from '../lib/phantomchat/chat-api';
+@@ -80,34 +80,18 @@
+   // moving through the heavy init instead of parking at 100%.
+   const bootProgress = (window as any).__bootProgress as undefined | ((step: number, total: number, label?: string) => void);
+
+-  const handleIdentity = async() => {
++  const handleIdentity = async(record: EncryptedIdentityRecord, identity: NostrIdentity) => {
+     if(identityHandled) return;
+     identityHandled = true;
+-    window.removeEventListener('phantomchat-identity-created', handleIdentityFallback);
+-    console.log('[PhantomChatOnboardingIntegration] onIdentityCreated fired');
+-    bootProgress?.(5, 8, 'Decrypting identity');
++    bootProgress?.(5, 8, 'Identity unlocked');
+
+     try {
+-      // --- Load & decrypt identity ---
+-      const record = await loadEncryptedIdentity();
+-      if(!record) {
+-        console.error('[PhantomChatOnboardingIntegration] no identity in callback');
+-        return;
+-      }
+-      const browserKey = await loadBrowserKey();
+-      if(!browserKey) {
+-        console.error('[PhantomChatOnboardingIntegration] browser key missing');
+-        return;
+-      }
+-      const {seed, nsec} = await decryptKeys(record.iv, record.encryptedKeys, browserKey);
+-      const identity = importFromStored({seed, nsec});
+-
+       // Populate phantomchatIdentity store
+       rootScope.dispatchEvent('phantomchat_identity_loaded', {
+         npub: identity.npub,
+         displayName: record.displayName || null,
+         nip05: undefined,
+-        protectionType: 'none'
++        protectionType: record.protectionType
+       });
+
+       // --- Initialize bridge ---
+@@ -195,7 +179,7 @@
+         npub: identity.npub,
+         displayName: record.displayName || null,
+         nip05: undefined,
+-        protectionType: 'none'
++        protectionType: record.protectionType
+       });
+
+       // Hydrate own profile from the local cache BEFORE mounting so the
+@@ -941,16 +925,8 @@
+             }
+
+             const {finalizeEvent} = await import('nostr-tools/pure');
+-            const {loadEncryptedIdentity: loadEI, loadBrowserKey: loadBK, decryptKeys: dK} = await import('../lib/phantomchat/key-storage');
+-            const {importFromStored: iFS} = await import('../lib/phantomchat/nostr-identity');
+             const {hexToBytes} = await import('nostr-tools/utils');
+-
+-            const encRecord = await loadEI();
+-            const bk = await loadBK();
+-            if(!encRecord || !bk) throw new Error('No encrypted identity');
+-            const {seed: s, nsec: ns} = await dK(encRecord.iv, encRecord.encryptedKeys, bk);
+-            const id = iFS({seed: s, nsec: ns});
+-            const sk = hexToBytes(id.privateKey);
++            const sk = hexToBytes(identity.privateKey);
+
+             // Merge cached profile fields so we don't clobber picture/about/
+             // website/lud16/nip05 when republishing.
+@@ -987,7 +963,5 @@
+
+   onboarding.onIdentityCreated = handleIdentity;
+
+-  const handleIdentityFallback = () => handleIdentity();
+-  window.addEventListener('phantomchat-identity-created', handleIdentityFallback);
+
+   await onboarding.init();

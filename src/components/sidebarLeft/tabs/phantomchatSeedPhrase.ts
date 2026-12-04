@@ -12,7 +12,6 @@ import {attachClickEvent} from '@helpers/dom/clickEvent';
 import Button from '@components/button';
 import {toast} from '@components/toast';
 import {copyTextToClipboard} from '@helpers/clipboard';
-import usePhantomChatIdentity from '@stores/phantomchatIdentity';
 import {
   deriveKeyFromPin,
   deriveKeyFromPassphrase,
@@ -87,7 +86,7 @@ export default class AppPhantomChatSeedPhraseTab extends SliderSuperTab {
         return;
       }
 
-      const protectionType = usePhantomChatIdentity().protectionType();
+      const protectionType = record.protectionType;
       let decryptedData: {seed: string; nsec: string};
 
       if(protectionType === 'none') {
@@ -321,7 +320,9 @@ export default class AppPhantomChatSeedPhraseTab extends SliderSuperTab {
       label.textContent = type === 'pin' ? 'Enter your PIN:' : 'Enter your passphrase:';
 
       const input = document.createElement('input');
-      input.type = type === 'pin' ? 'tel' : 'password';
+      input.type = 'password';
+      input.autocomplete = 'off';
+      if(type === 'pin') input.inputMode = 'numeric';
       input.classList.add('input-clear');
       if(type === 'pin') {
         input.pattern = '[0-9]*';
@@ -341,7 +342,8 @@ export default class AppPhantomChatSeedPhraseTab extends SliderSuperTab {
       const confirmBtn = Button('btn-primary btn-color-primary');
       confirmBtn.textContent = 'Unlock';
       confirmBtn.addEventListener('click', () => {
-        const val = input.value.trim();
+        const val = input.value;
+        input.value = '';
         overlay.remove();
         resolve(val || null);
       });

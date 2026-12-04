@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, writeFileSync, mkdirSync, cpSync, symlinkSync, rmSync} from 'node:fs';
-import {resolve, join} from 'node:path';
+import {resolve, join, relative} from 'node:path';
 import {checkCompatibility, baselineDigestFor} from './check.mjs';
 import {stateSmoke} from './state-smoke.mjs';
 
@@ -65,6 +65,21 @@ try {
       'src/lib/phantomchat/update-channel-choice.ts',
       'src/lib/phantomchat/nostr-crypto.ts'
     ];
+    if(channel === 'stable' && config.stableRef === '2cee0bba600e6918a0c3f0bffc5ba0910e8214d0') {
+      // Keep the pinned Stable runtime, including its own sync orchestration.
+      // Only backport the unlock entry points needed to read shared identities.
+      run('git', ['apply', '--no-index', '--directory=' + relative(root, tree),
+        'scripts/channels/stable-identity-unlock.patch']);
+      sharedChannelFiles.push(
+        'src/pages/phantomchat/onboarding.ts',
+        'src/components/sidebarLeft/tabs/phantomchatSecurity.ts',
+        'src/components/sidebarLeft/tabs/phantomchatSeedPhrase.ts',
+        'src/stores/phantomchatIdentity.ts',
+        'src/lib/phantomchat/identity-protection.ts',
+        'src/lib/phantomchat/key-storage.ts',
+        'src/lib/phantomchat/idb-close-on-versionchange.ts'
+      );
+    }
     for(const file of sharedChannelFiles) {
       mkdirSync(join(tree, file, '..'), {recursive: true});
       writeFileSync(join(tree, file), execFileSync('git', ['show', `${candidate}:${file}`]));

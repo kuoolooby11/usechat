@@ -249,7 +249,7 @@ export type BroadcastEvents = {
   'phantomchat_identity_loaded': {npub: string, displayName?: string, nip05?: string, picture?: string, about?: string, website?: string, lud16?: string, banner?: string, protectionType: 'none' | 'pin' | 'passphrase'},
   'phantomchat_identity_locked': void,
   'phantomchat_identity_unlocked': {npub: string},
-  'phantomchat_identity_updated': {displayName?: string, nip05?: string, picture?: string, about?: string, website?: string, lud16?: string, banner?: string},
+  'phantomchat_identity_updated': {protectionType?: 'none' | 'pin' | 'passphrase', displayName?: string, nip05?: string, picture?: string, about?: string, website?: string, lud16?: string, banner?: string},
   'phantomchat_peer_profile_updated': {peerId: PeerId, pubkey: string, profile: import('./phantomchat/nostr-profile').NostrProfile},
   // Selected chat text → a new session (#selection): dispatched by the text
   // selection context menu, handled by the sidebar, which switches to the
