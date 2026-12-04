@@ -1069,7 +1069,7 @@
     },
     "src/components/popups/logOut.ts": {
       "stable": "5d56d6179a3cbb5325a66e8ebc080f8fce0b3fd2a24408c3006d65ec9c65f9a8",
-      "preview": "a83b1d478b1c471cd0f0363ab79ca4042aeca22390952168989af71bc6cde7f2",
+      "preview": "b7e5bca514c19ff2af22691955431b7e1de631234fad3c6fca32811b35a7165c",
       "reason": "#480/#481: arms the existing safety reload before the wipe instead of after it. No storage reads or writes change. Sign-out confirms credential removal and leaves existing history and caches in place. Uses the same atomic identity cleanup on both bundled channels."
     },
     "src/components/popups/resetLocalData.ts": {
@@ -1284,7 +1284,7 @@
     },
     "src/components/sidebarLeft/tabs/phantomchatSeedPhrase.ts": {
       "stable": "20d968f2db5c7315b6c3e1ef82ad46a48f622f8258d673e4445a1e837387f040",
-      "preview": "69a95642e0ddd37cc2a35c574feac1087cbc9d2c045e3c019060f18e937ab153",
+      "preview": "45ee0a0dc8fd5143b6787ae7d85a56bcca2e9609df19be13848ec6c2e841b9b6",
       "reason": "Selects the authentication path from the persisted record, masks PIN entry and preserves exact passphrase whitespace. Read-only. Shows the existing public ID and login key through the existing protection checks. An optional mnemonic is shown on demand. Does not write stored state."
     },
     "src/lib/phantomchat/identity-protection.ts": {
@@ -1294,7 +1294,7 @@
     },
     "src/pages/phantomchat/onboarding.ts": {
       "stable": "c84605b9d10cd55e6cc6ded295805f60a23a4f1a72e9c8b1a342fb2026c8a688",
-      "preview": "beaab8456bc7528ba5dc8f7eb15f848da92180aab1ec162eed4de32d474002c5",
+      "preview": "14231ae7487909c478c1ee935f03ed72a70fcd0fccbe84b444dd913d78984010",
       "reason": "Read-only unlock and cancel flow until the credential or matching recovery backup is verified. Atomic browser-key setup preserves existing version and key names. Both bundled channels can unlock the protected records. New credential and backup presentation over the same Nostr keys and protection types. Remembered sessions keep the existing ciphertext format. Temporary sessions write only public profile ownership."
     },
     "src/stores/phantomchatIdentity.ts": {
