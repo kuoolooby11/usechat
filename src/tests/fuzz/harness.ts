@@ -145,28 +145,11 @@ export async function createUser(
     await page.waitForTimeout(500);
   }
 
-  await page.getByRole('button', {name: 'Create New Identity'}).waitFor({state: 'visible', timeout: 30000});
-  await page.getByRole('button', {name: 'Create New Identity'}).click({force: true});
-  await page.waitForTimeout(2000);
-
-  const npub = await page.evaluate(() => {
-    for(const e of document.querySelectorAll('*')) {
-      if(e.children.length === 0 && e.textContent?.includes('npub1')) {
-        return e.textContent.trim();
-      }
-    }
-    return '';
-  });
-
-  await dismissOverlays(page);
-  await page.getByRole('button', {name: 'Continue'}).click({force: true});
-  await page.waitForTimeout(2000);
-  const nameInput = page.getByRole('textbox');
-  if(await nameInput.isVisible()) {
-    await nameInput.fill(displayName);
-    await dismissOverlays(page);
-    await page.getByRole('button', {name: 'Get Started'}).click({force: true});
-  }
+  await page.getByRole('button', {name: '创建账号', exact: true}).click({timeout: 30000});
+  const npub = await page.getByLabel('个人 ID（npub）').inputValue();
+  await page.getByLabel('昵称（可选）').fill(displayName);
+  await page.getByLabel('我已妥善备份登录密钥').check();
+  await page.getByRole('button', {name: '进入聊天'}).click();
   await page.waitForTimeout(8000);
   log(`${id} onboarded (${npub.slice(0, 14)}…)`);
 

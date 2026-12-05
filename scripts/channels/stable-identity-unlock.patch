@@ -17,7 +17,7 @@
  import App from '../config/app';
 -import {loadEncryptedIdentity, loadBrowserKey, decryptKeys} from '../lib/phantomchat/key-storage';
 -import {importFromStored} from '../lib/phantomchat/nostr-identity';
-+import type {EncryptedIdentityRecord} from '../lib/phantomchat/key-storage';
++import type {IdentitySessionProfile} from '../lib/phantomchat/identity-session';
 +import type {NostrIdentity} from '../lib/phantomchat/nostr-identity';
  import {PhantomChatBridge} from '../lib/phantomchat/phantomchat-bridge';
  import {PhantomChatOnboarding} from './phantomchat/onboarding';
@@ -27,7 +27,7 @@
    const bootProgress = (window as any).__bootProgress as undefined | ((step: number, total: number, label?: string) => void);
 
 -  const handleIdentity = async() => {
-+  const handleIdentity = async(record: EncryptedIdentityRecord, identity: NostrIdentity) => {
++  const handleIdentity = async(record: IdentitySessionProfile, identity: NostrIdentity) => {
      if(identityHandled) return;
      identityHandled = true;
 -    window.removeEventListener('phantomchat-identity-created', handleIdentityFallback);

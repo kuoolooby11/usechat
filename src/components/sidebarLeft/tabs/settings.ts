@@ -43,7 +43,7 @@ export default class AppSettingsTab extends SliderSuperTab {
         }
       }, {
         icon: 'logout',
-        text: 'EditAccount.Logout',
+        regularText: '退出登录',
         onClick: () => {
           showLogOutPopup();
         }

@@ -10,6 +10,9 @@ import {
   loadEncryptedIdentity,
   loadBrowserKey,
   commitIdentityProtection,
+  startIdentitySession,
+  forgetIdentitySession,
+  readIdentitySessionRevision,
   deleteEncryptedIdentity
 } from '@lib/phantomchat/key-storage';
 import {changeIdentityProtection, recoverIdentity, unlockIdentity} from '@lib/phantomchat/identity-protection';
@@ -190,4 +193,27 @@ describe('key-storage', () => {
     expect(recovered.createdAt).toBe(10);
     expect((await loadBrowserKey())?.extractable).toBe(false);
   });
+  it('forgets remembered credentials without allowing stale login or another account to claim the profile', async() => {
+    await deleteEncryptedIdentity();
+    const identity = importFromNsec('12'.repeat(32));
+    const revision = await readIdentitySessionRevision();
+    const browserKey = await generateBrowserScopedKey();
+    const {iv, ciphertext} = await encryptKeys({seed: '', nsec: identity.nsec}, browserKey);
+    const record = {id: 'current' as const, npub: identity.npub, protectionType: 'none' as const,
+      iv, encryptedKeys: ciphertext, createdAt: 1};
+    await startIdentitySession(identity.npub, revision, {record, browserKey});
+    expect((await loadEncryptedIdentity())?.npub).toBe(identity.npub);
+    await forgetIdentitySession(identity.npub);
+    expect(await loadEncryptedIdentity()).toBeNull();
+    expect(await loadBrowserKey()).toBeNull();
+    await expect(startIdentitySession(identity.npub, revision, {record, browserKey})).rejects.toThrow('identity-session-ended');
+
+    const currentRevision = await readIdentitySessionRevision();
+    const other = importFromNsec('13'.repeat(32));
+    await expect(startIdentitySession(other.npub, currentRevision)).rejects.toThrow('identity-profile-conflict');
+    await startIdentitySession(identity.npub, currentRevision);
+    expect(await loadEncryptedIdentity()).toBeNull();
+    expect(await loadBrowserKey()).toBeNull();
+  });
+
 });

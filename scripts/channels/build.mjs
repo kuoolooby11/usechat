@@ -70,12 +70,18 @@ try {
       // Only backport the unlock entry points needed to read shared identities.
       run('git', ['apply', '--no-index', '--directory=' + relative(root, tree),
         'scripts/channels/stable-identity-unlock.patch']);
+      patch('src/components/sidebarLeft/tabs/privacyAndSecurity.ts', "title: 'Recovery Phrase'", "title: '身份备份'");
+      patch('src/components/sidebarLeft/tabs/privacyAndSecurity.ts', "subtitle: 'View your 12-word backup to restore access'", "subtitle: '备份个人 ID 和登录密钥'");
+      patch('src/components/sidebarLeft/tabs/settings.ts', "text: 'EditAccount.Logout'", "regularText: '退出登录'");
       sharedChannelFiles.push(
         'src/pages/phantomchat/onboarding.ts',
+        'src/pages/phantomchat/onboarding.css',
+        'src/components/popups/logOut.ts',
         'src/components/sidebarLeft/tabs/phantomchatSecurity.ts',
         'src/components/sidebarLeft/tabs/phantomchatSeedPhrase.ts',
         'src/stores/phantomchatIdentity.ts',
         'src/lib/phantomchat/identity-protection.ts',
+        'src/lib/phantomchat/identity-session.ts',
         'src/lib/phantomchat/key-storage.ts',
         'src/lib/phantomchat/idb-close-on-versionchange.ts'
       );

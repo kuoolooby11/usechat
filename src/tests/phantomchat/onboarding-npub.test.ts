@@ -1,236 +1,119 @@
-import 'fake-indexeddb/auto';
-import {describe, it, expect, beforeEach, vi} from 'vitest';
-
-// Polyfill browser APIs unavailable in jsdom (needed by transitive imports).
-// vi.hoisted runs before any import resolution.
-vi.hoisted(() => {
-  if(typeof globalThis.IntersectionObserver === 'undefined') {
-    (globalThis as any).IntersectionObserver = class {
-      constructor(_cb: any, _opts?: any) {}
-      observe() {} unobserve() {} disconnect() {} takeRecords(): any[] { return []; }
-    };
-  }
-  if(typeof globalThis.ResizeObserver === 'undefined') {
-    (globalThis as any).ResizeObserver = class {
-      constructor(_cb: any) {}
-      observe() {} unobserve() {} disconnect() {}
-    };
-  }
-});
-
-// Mock heavy UI dependencies that rely on browser APIs unavailable in jsdom
-vi.mock('@environment/webpSupport', () => ({default: false}));
-vi.mock('@components/animationIntersector', () => ({
-  default: {addAnimation: vi.fn(), removeAnimation: vi.fn(), checkAnimations: vi.fn(), setOnlyOnePlayableGroup: vi.fn(), lockGroup: vi.fn(), unlockGroup: vi.fn(), refreshGroup: vi.fn()}
-}));
-vi.mock('@lib/customEmoji/renderer', () => {
-  const el = class extends HTMLElement {};
-  return {CustomEmojiRendererElement: el, default: {}};
-});
-vi.mock('@lib/richTextProcessor/wrapRichText', () => ({
-  default: vi.fn(),
-  createCustomFiller: vi.fn().mockReturnValue(document.createTextNode('')),
-  insertCustomFillers: vi.fn()
-}));
-vi.mock('@components/wrappers/sticker', () => ({default: vi.fn()}));
-
-// Mock key-storage to prevent cross-test pollution from shared fake-indexeddb
-const mockLoadEncrypted = vi.fn().mockResolvedValue(null);
-const mockCommitIdentity = vi.fn().mockResolvedValue(undefined);
-const mockUnlockIdentity = vi.fn().mockResolvedValue({npub: 'fixture'});
-vi.mock('@lib/phantomchat/identity-protection', () => ({unlockIdentity: (...args: any[]) => mockUnlockIdentity(...args)}));
-vi.mock('@lib/phantomchat/key-storage', () => ({
-  loadEncryptedIdentity: (...args: any[]) => mockLoadEncrypted(...args),
-  commitIdentityProtection: (...args: any[]) => mockCommitIdentity(...args),
-  generateBrowserScopedKey: vi.fn().mockResolvedValue(new Uint8Array(32)),
-  encryptKeys: vi.fn().mockResolvedValue({iv: 'mock-iv', ciphertext: 'mock-cipher'})
-}));
-
-// Mock migration to prevent cross-test pollution
-const mockNeedsMigration = vi.fn().mockResolvedValue(false);
-vi.mock('@lib/phantomchat/migration', () => ({
-  needsMigration: (...args: any[]) => mockNeedsMigration(...args),
-  migrateOwnIdToNpub: vi.fn().mockResolvedValue({migrated: false})
-}));
-
-// Mock MTProtoMessagePort
-vi.mock('@lib/mainWorker/mainMessagePort', () => ({
-  default: {
-    getInstance: () => ({
-      invokeVoid: () => {}
-    })
-  }
-}));
-
-// Mock navigator.clipboard
-Object.defineProperty(navigator, 'clipboard', {
-  value: {writeText: vi.fn()},
-  writable: true,
-  configurable: true
-});
-
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {importFromMnemonic, importFromNsec} from '@lib/phantomchat/nostr-identity';
 import {PhantomChatOnboarding} from '@/pages/phantomchat/onboarding';
 
-/** Helper: find a button by its text content */
-function findButton(container: HTMLElement, text: string): HTMLButtonElement | null {
-  const buttons = container.querySelectorAll('button');
-  for(const btn of buttons) {
-    if(btn.textContent === text) return btn;
-  }
-  return null;
-}
+const fixtures = vi.hoisted(() => ({
+  load: vi.fn(), unlock: vi.fn(), start: vi.fn(), migration: vi.fn(), migrate: vi.fn()
+}));
+vi.mock('@lib/phantomchat/key-storage', () => ({
+  loadEncryptedIdentity: fixtures.load,
+  readIdentitySessionRevision: async(): Promise<undefined> => undefined,
+  startIdentitySession: fixtures.start,
+  generateBrowserScopedKey: async() => ({}),
+  encryptKeys: async() => ({iv: new Uint8Array(12), ciphertext: new ArrayBuffer(1)})
+}));
+vi.mock('@lib/phantomchat/identity-session', () => ({startLocalSession: () => true}));
+vi.mock('@lib/phantomchat/identity-protection', () => ({unlockIdentity: fixtures.unlock}));
+vi.mock('@lib/phantomchat/migration', () => ({needsMigration: fixtures.migration, migrateOwnIdToNpub: fixtures.migrate}));
+vi.mock('@components/button', () => ({default: () => document.createElement('button')}));
 
-describe('PhantomChatOnboarding (npub-based)', () => {
+const first = importFromNsec('12'.repeat(32));
+const second = importFromNsec('13'.repeat(32));
+const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+
+describe('UseChat onboarding', () => {
   let onboarding: PhantomChatOnboarding;
+  let start: ReturnType<typeof vi.fn>;
+  const button = (text: string) => Array.from(onboarding.container.querySelectorAll('button')).find(b => b.textContent === text)!;
+  const fields = () => Array.from(onboarding.container.querySelectorAll('input'));
+  const submit = () => onboarding.container.querySelector('form')!.dispatchEvent(new Event('submit', {cancelable: true}));
 
   beforeEach(() => {
-    // Clean up DOM
-    document.body.innerHTML = '';
-    // Reset mocks to default (no existing identity, no migration)
-    mockLoadEncrypted.mockResolvedValue(null);
-    mockNeedsMigration.mockResolvedValue(false);
+    vi.resetAllMocks();
+    fixtures.load.mockResolvedValue(null);
+    fixtures.migration.mockResolvedValue(false);
+    fixtures.unlock.mockResolvedValue(first);
+    fixtures.start.mockResolvedValue(undefined);
     onboarding = new PhantomChatOnboarding();
-  });
-
-  afterEach(() => {
-    onboarding.destroy();
-  });
-
-  describe('Welcome screen', () => {
-    it('shows two buttons: Create New Identity and Import Seed Phrase', async() => {
-      await onboarding.init();
-
-      const createBtn = findButton(onboarding.container, 'Create New Identity');
-      const importBtn = findButton(onboarding.container, 'Import Seed Phrase');
-
-      expect(createBtn).not.toBeNull();
-      expect(importBtn).not.toBeNull();
-    });
-
-    it('does not reference OwnID in the UI', async() => {
-      await onboarding.init();
-      const html = onboarding.container.innerHTML;
-      expect(html).not.toContain('OwnID');
-      expect(html).not.toContain('ownId');
-      // Welcome screen references Nostr concepts (via subtitle or button text)
-      expect(html).toContain('Nostr');
-    });
-  });
-
-  describe('Create path', () => {
-    it('displays npub (not seed phrase) after clicking Create', async() => {
-      await onboarding.init();
-
-      // Click Create
-      const createBtn = findButton(onboarding.container, 'Create New Identity')!;
-      createBtn.click();
-
-      // Should show npub in the phantomchat-npub-value element
-      const npubDisplay = onboarding.container.querySelector('.phantomchat-npub-value');
-      expect(npubDisplay).not.toBeNull();
-      expect(npubDisplay!.textContent!.startsWith('npub1')).toBe(true);
-
-      // Should NOT show seed phrase or nsec
-      const html = onboarding.container.innerHTML;
-      expect(html).not.toContain('nsec1');
-    });
-
-    it('shows Continue button after Create', async() => {
-      await onboarding.init();
-      const createBtn = findButton(onboarding.container, 'Create New Identity')!;
-      createBtn.click();
-
-      const continueBtn = findButton(onboarding.container, 'Continue');
-      expect(continueBtn).not.toBeNull();
-    });
-  });
-
-  describe('Import path', () => {
-    it('shows 12 input fields for seed phrase', async() => {
-      await onboarding.init();
-
-      const importBtn = findButton(onboarding.container, 'Import Seed Phrase')!;
-      importBtn.click();
-
-      const inputs = onboarding.container.querySelectorAll('.phantomchat-seed-input');
-      expect(inputs.length).toBe(12);
-    });
-
-    it('shows Back button to return to welcome', async() => {
-      await onboarding.init();
-
-      const importBtn = findButton(onboarding.container, 'Import Seed Phrase')!;
-      importBtn.click();
-
-      const backBtn = findButton(onboarding.container, 'Back');
-      expect(backBtn).not.toBeNull();
-
-      backBtn!.click();
-
-      // Should be back at welcome
-      expect(findButton(onboarding.container, 'Create New Identity')).not.toBeNull();
-    });
-
-    it('Continue button is disabled until valid mnemonic entered', async() => {
-      await onboarding.init();
-
-      const importBtn = findButton(onboarding.container, 'Import Seed Phrase')!;
-      importBtn.click();
-
-      const continueBtn = findButton(onboarding.container, 'Continue')!;
-      expect(continueBtn.disabled).toBe(true);
-    });
-  });
-
-  it('keeps a saved PIN identity locked until the correct secret is entered', async() => {
+    start = vi.fn();
+    onboarding.onIdentityCreated = start;
     document.body.append(onboarding.container);
-    mockLoadEncrypted.mockResolvedValueOnce({protectionType: 'pin'});
-    mockUnlockIdentity.mockRejectedValueOnce(new Error('wrong PIN'));
-    const startChat = vi.fn();
-    onboarding.onIdentityCreated = startChat;
-    await onboarding.init();
-
-    expect(startChat).not.toHaveBeenCalled();
-    const form = onboarding.container.querySelector('form')!;
-    const input = form.querySelector('input')!;
-    expect(input.type).toBe('password');
-    input.value = '1234';
-    form.dispatchEvent(new Event('submit', {cancelable: true}));
-    await vi.waitFor(() => expect(form.textContent).toContain('Incorrect PIN.'));
-    expect(input.value).toBe('');
-    expect(startChat).not.toHaveBeenCalled();
-
-    input.value = '246810';
-    form.dispatchEvent(new Event('submit', {cancelable: true}));
-    await vi.waitFor(() => expect(startChat).toHaveBeenCalledOnce());
   });
 
-  it('stays locked if identity storage cannot be read', async() => {
-    mockLoadEncrypted.mockRejectedValueOnce(new Error('storage unavailable'));
-    const startChat = vi.fn();
-    onboarding.onIdentityCreated = startChat;
+  afterEach(() => onboarding.destroy());
+
+  it('hides the new login key and requires confirmed backup before entering', async() => {
     await onboarding.init();
-    expect(onboarding.container.textContent).toContain('Could not read the saved identity');
-    expect(findButton(onboarding.container, 'Create New Identity')).toBeNull();
-    expect(startChat).not.toHaveBeenCalled();
+    button('创建账号').click();
+    const [id, key, , confirmed] = fields();
+    expect(id.value).toMatch(/^npub1/);
+    expect(key.value).toBe('');
+    expect(button('进入聊天').disabled).toBe(true);
+    button('查看密钥').click();
+    expect(importFromNsec(key.value).npub).toBe(id.value);
+    button('隐藏密钥').click();
+    expect(key.value).toBe('');
+    confirmed.click();
+    button('进入聊天').click();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    expect(fixtures.start.mock.calls[0][2].record.npub).toBe(id.value);
   });
 
-  describe('Migration', () => {
-    it('runs silently before onboarding if old identity exists', async() => {
-      // Mock migration to simulate existing old identity
-      mockNeedsMigration.mockResolvedValueOnce(true);
-      mockLoadEncrypted.mockResolvedValueOnce(null).mockResolvedValueOnce({protectionType: 'none'});
-      const {migrateOwnIdToNpub} = await import('@lib/phantomchat/migration');
-      (migrateOwnIdToNpub as any).mockResolvedValueOnce({migrated: true});
+  it('rejects mismatched credentials and only keeps unchecked login in memory', async() => {
+    await onboarding.init();
+    button('登录').click();
+    const [id, key, remember] = fields();
+    expect(remember.checked).toBe(false);
+    id.value = first.npub;
+    key.value = second.nsec;
+    submit();
+    expect(onboarding.container.textContent).toContain('登录密钥与个人 ID 不匹配');
+    expect(key.value).toBe('');
+    expect(fixtures.start).not.toHaveBeenCalled();
 
-      let identityCreated = false;
-      onboarding.onIdentityCreated = () => { identityCreated = true; };
+    key.value = first.nsec;
+    submit();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    expect(fixtures.start).toHaveBeenCalledWith(first.npub, undefined);
+  });
 
-      await onboarding.init();
+  it('restores a mnemonic through advanced recovery', async() => {
+    await onboarding.init();
+    button('登录').click();
+    button('高级恢复：使用助记词').click();
+    fields()[0].value = mnemonic;
+    submit();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    expect(fixtures.start).toHaveBeenCalledWith(importFromMnemonic(mnemonic).npub, undefined);
+  });
 
-      // Should skip onboarding UI and trigger identity created
-      expect(identityCreated).toBe(true);
-    });
+  it('requires a valid PIN before starting an existing identity', async() => {
+    fixtures.load.mockResolvedValue({protectionType: 'pin'});
+    fixtures.unlock.mockRejectedValueOnce(new Error('wrong PIN'));
+    await onboarding.init();
+    expect(fields()[0].type).toBe('password');
+    fields()[0].value = '1234';
+    submit();
+    await vi.waitFor(() => expect(onboarding.container.textContent).toContain('PIN错误'));
+    expect(start).not.toHaveBeenCalled();
+    fields()[0].value = '246810';
+    submit();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+  });
+
+  it('does not offer registration after an identity storage read error', async() => {
+    fixtures.load.mockRejectedValueOnce(new Error('storage unavailable'));
+    await onboarding.init();
+    expect(onboarding.container.textContent).toContain('无法读取已保存的账号');
+    expect(button('创建账号')).toBeUndefined();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('migrates and unlocks an existing legacy identity', async() => {
+    fixtures.migration.mockResolvedValueOnce(true);
+    fixtures.load.mockResolvedValueOnce(null).mockResolvedValueOnce({protectionType: 'none'});
+    await onboarding.init();
+    expect(fixtures.migrate).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledOnce();
   });
 });
-

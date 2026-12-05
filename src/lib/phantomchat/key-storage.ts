@@ -4,6 +4,7 @@ const DB_NAME = 'PhantomChat.chat';
 const DB_VERSION = 2;
 const IDENTITY_STORE = 'nostr-identity';
 const KEYS_STORE = 'nostr-keys';
+const PROFILE_OWNER = 'profile-owner';
 
 export interface EncryptedIdentityRecord {
   id: 'current';
@@ -187,6 +188,74 @@ export async function commitIdentityProtection(
         identities.put(record);
         if(browserKey) keys.put({id: 'browser-key', key: browserKey});
         else keys.delete('browser-key');
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** The existing history and preferences belong to one identity per browser profile. */
+export async function readIdentitySessionRevision(): Promise<string | undefined> {
+  const db = await openDB();
+  try {
+    return await new Promise((resolve, reject) => {
+      const read = db.transaction(IDENTITY_STORE).objectStore(IDENTITY_STORE).get(PROFILE_OWNER);
+      read.onsuccess = () => resolve(read.result?.revision);
+      read.onerror = () => reject(read.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function startIdentitySession(npub: string, revision: string | undefined, remembered?: {
+  record: EncryptedIdentityRecord,
+  browserKey: CryptoKey
+}): Promise<void> {
+  await updateSessionStorage(npub, revision, remembered);
+}
+
+export async function forgetIdentitySession(npub: string): Promise<void> {
+  await updateSessionStorage(npub, undefined, undefined, true);
+}
+
+async function updateSessionStorage(npub: string, revision: string | undefined, remembered?: {
+  record: EncryptedIdentityRecord,
+  browserKey: CryptoKey
+}, signOut = false): Promise<void> {
+  const db = await openDB();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([IDENTITY_STORE, KEYS_STORE, 'identity'], 'readwrite');
+      const records = tx.objectStore(IDENTITY_STORE);
+      const keys = tx.objectStore(KEYS_STORE);
+      const owner = records.get(PROFILE_OWNER);
+      const active = records.get('current');
+      let conflict: Error | undefined;
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(conflict ?? tx.error ?? new Error('Identity transaction aborted'));
+      active.onsuccess = () => {
+        if(!signOut && owner.result?.revision !== revision) {
+          conflict = new Error('identity-session-ended');
+          tx.abort();
+          return;
+        }
+        if((owner.result?.npub && owner.result.npub !== npub) ||
+          (active.result && (!signOut || active.result.npub !== npub))) {
+          conflict = new Error('identity-profile-conflict');
+          tx.abort();
+          return;
+        }
+        records.put({id: PROFILE_OWNER, npub, revision: signOut ? crypto.randomUUID() : revision});
+        if(remembered) {
+          records.put(remembered.record);
+          keys.put({id: 'browser-key', key: remembered.browserKey});
+        } else {
+          records.delete('current');
+          keys.delete('browser-key');
+        }
+        tx.objectStore('identity').delete('current');
       };
     });
   } finally {

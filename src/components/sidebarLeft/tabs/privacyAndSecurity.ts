@@ -41,8 +41,8 @@ export default class AppPrivacyAndSecurityTab extends SliderSuperTab {
     });
 
     const recoveryPhraseRow = new Row({
-      title: 'Recovery Phrase',
-      subtitle: 'View your 12-word backup to restore access',
+      title: '身份备份',
+      subtitle: '备份个人 ID 和登录密钥',
       icon: 'key',
       clickable: () => {
         const tab = this.slider.createTab(AppPhantomChatSeedPhraseTab);
