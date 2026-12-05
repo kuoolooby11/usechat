@@ -232,10 +232,17 @@ export async function mountPhantomChatOnboarding(container: HTMLElement): Promis
         console.warn('[PhantomChatOnboardingIntegration] own profile relay refresh failed:', err);
       });
 
-      // --- Initialize ChatAPI ---
+      // Prepare friendship routing before ChatAPI subscribes to inbound messages.
+      const friendshipPool = bridge.getRelayPool();
+      const [{initFriendships}, {mountFriendshipEntry}] = await Promise.all([
+        import('@lib/phantomchat/friendship'),
+        import('@components/phantomchat/friendship-ui')
+      ]);
+      const friendships = friendshipPool && initFriendships(identity.publicKey, friendshipPool, record.displayName);
       const chatAPI = new ChatAPI(identity.publicKey, identity.privateKey);
       window.__phantomchatChatAPI = chatAPI;
       server.setChatAPI(chatAPI);
+      if(friendships) mountFriendshipEntry(friendships);
       console.log('[PhantomChatOnboardingIntegration] ChatAPI initialized');
 
       // --- Initialize GroupAPI ---

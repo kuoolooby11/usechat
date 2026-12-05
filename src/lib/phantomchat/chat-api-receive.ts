@@ -384,6 +384,14 @@ export async function handleRelayMessage(
   // 2. (Blocked and deleted senders were already dropped by the 0a gate.)
   const requestStore = getMessageRequestStore();
 
+  const {getFriendships} = await import('./friendship');
+  const friendship = getFriendships();
+  const ordinary = !isControlEvent({tags: msg.tags || []}) && !getGroupIdFromRumor({tags: msg.tags || []});
+  if(friendship && msg.from !== ctx.ownId && ordinary && !await friendship.canMessage(msg.from)) {
+    if(friendship.holdIncoming(msg, ctx.replay)) return {action: 'held', reason: 'waiting_for_friendship'};
+    return {action: 'skipped', reason: 'friendship_required'};
+  }
+
   // 2b. Sender gate (sender-gate.ts): only contacts, my own devices and this
   // PC's local phantoms may open or continue a 1:1 chat, or create a group
   // with me. A stranger is dropped HERE — before the tombstone gate, mapping
@@ -394,7 +402,7 @@ export async function handleRelayMessage(
   if(msg.from !== ctx.ownId && opensChatWithMe(msg) && !isLocalPhantom(msg.from)) {
     // Fail OPEN on a lookup error: losing a real contact's message is worse
     // than letting one stray message through.
-    const known = await requestStore.isKnownContact(msg.from).catch(() => true);
+    const known = friendship?.hasAccepted(msg.from) || await requestStore.isKnownContact(msg.from).catch(() => true);
     if(!known) {
       if(!contactsSettled() && holdUntilContactsSettled(msg, ctx.replay)) {
         return {action: 'held', reason: 'unknown_sender_until_contacts_settled'};

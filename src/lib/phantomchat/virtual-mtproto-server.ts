@@ -2091,6 +2091,14 @@ export class PhantomChatMTProtoServer {
     const peerPubkey = await this.cachedGetPubkey(Math.abs(peerId));
     if(!peerPubkey) return emptyUpdates;
 
+    const {getFriendships} = await import('./friendship');
+    const friendship = getFriendships();
+    if(friendship && !await friendship.canMessage(peerPubkey)) {
+      const {toast} = await import('@components/toast');
+      toast('对方同意好友申请后才能发送私聊消息。');
+      return emptyUpdates;
+    }
+
     try {
       // ChatAPI.sendText is the SINGLE writer for the IDB row. It carries the
       // full identity triple (mid + twebPeerId + isOutgoing) AND keys the row
@@ -2855,6 +2863,15 @@ export class PhantomChatMTProtoServer {
       console.error(LOG_PREFIX, 'phantomchatSendFile: no pubkey mapping for peerId', Math.abs(peerId));
       return emptyUpdates;
     }
+
+    const {getFriendships} = await import('./friendship');
+    const friendship = getFriendships();
+    if(friendship && !await friendship.canMessage(peerPubkey)) {
+      const {toast} = await import('@components/toast');
+      toast('对方同意好友申请后才能发送私聊消息。');
+      return emptyUpdates;
+    }
+
 
     // Private key is held by the relay pool inside ChatAPI as raw bytes;
     // the orchestrator + blossom-upload-progress expect hex.

@@ -72,6 +72,8 @@ try {
         'scripts/channels/stable-identity-unlock.patch', 'scripts/channels/stable-first-send.patch']);
       run('git', ['apply', '--no-index', '--directory=' + relative(root, tree),
         'scripts/channels/stable-first-open-history.patch']);
+      run('git', ['apply', '--no-index', '--directory=' + relative(root, tree),
+        'scripts/channels/stable-friend-requests.patch']);
       patch('src/components/sidebarLeft/tabs/privacyAndSecurity.ts', "title: 'Recovery Phrase'", "title: '身份备份'");
       patch('src/components/sidebarLeft/tabs/privacyAndSecurity.ts', "subtitle: 'View your 12-word backup to restore access'", "subtitle: '备份个人 ID 和登录密钥'");
       patch('src/components/sidebarLeft/tabs/settings.ts', "text: 'EditAccount.Logout'", "regularText: '退出登录'");
@@ -85,7 +87,12 @@ try {
         'src/lib/phantomchat/identity-protection.ts',
         'src/lib/phantomchat/identity-session.ts',
         'src/lib/phantomchat/key-storage.ts',
-        'src/lib/phantomchat/idb-close-on-versionchange.ts'
+        'src/lib/phantomchat/idb-close-on-versionchange.ts',
+        'src/lib/phantomchat/friendship.ts',
+        'src/lib/phantomchat/contact-prefs.ts',
+        'src/lib/phantomchat/sender-gate.ts',
+        'src/components/phantomchat/friendship-ui.ts',
+        'src/components/phantomchat/friendship-ui.css'
       );
     }
     for(const file of sharedChannelFiles) {

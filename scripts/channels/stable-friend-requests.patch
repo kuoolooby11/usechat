@@ -1,0 +1,188 @@
+diff --git a/src/components/popups/addContact.ts b/src/components/popups/addContact.ts
+index 54559b4..23206f0 100644
+--- a/src/components/popups/addContact.ts
++++ b/src/components/popups/addContact.ts
+@@ -84,7 +84,14 @@ export function showAddContactPopup(opts: ShowAddContactOptions): void {
+       if(onSubmit) {
+         await onSubmit(val, nicknameInput.value);
+       } else {
+-        await addNpubContact(managers, val, nicknameInput.value, onContactAdded);
++        const {getFriendships} = await import('@lib/phantomchat/friendship');
++        const friendship = getFriendships();
++        if(friendship) {
++          const {decodePubkey} = await import('@lib/phantomchat/nostr-identity');
++          await friendship.sendRequest(decodePubkey(val), '');
++        } else {
++          await addNpubContact(managers, val, nicknameInput.value, onContactAdded);
++        }
+       }
+       overlay.remove();
+     } catch(err) {
+diff --git a/src/lib/phantomchat/add-p2p-contact.ts b/src/lib/phantomchat/add-p2p-contact.ts
+index 17123f2..15ee67a 100644
+--- a/src/lib/phantomchat/add-p2p-contact.ts
++++ b/src/lib/phantomchat/add-p2p-contact.ts
+@@ -27,6 +27,8 @@ export interface AddP2PContactOptions {
+   nickname?: string;
+   /** If true, open the chat via `appImManager.setInnerPeer` once state is ready. */
+   openChat?: boolean;
++  /** Background contact projection must not switch the current peer. */
++  connect?: boolean;
+   /** Timeout in ms to wait for ChatAPI.connect before proceeding. Default 3000. */
+   connectTimeoutMs?: number;
+   /** Logging tag, e.g. 'contacts-tab' | 'qr-scanner' — aids debugging. */
+@@ -254,7 +256,7 @@ export async function addP2PContact(opts: AddP2PContactOptions): Promise<AddP2PC
+   // relay pool (can take seconds); subsequent calls are a fast activePeer
+   // switch. Bounded wait keeps the UI responsive even if relays are slow.
+   const chatAPI = (window as any).__phantomchatChatAPI;
+-  if(chatAPI?.connect) {
++  if(opts.connect !== false && chatAPI?.connect) {
+     await withTimeout(chatAPI.connect(hexPubkey), opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
+   }
+ 
+diff --git a/src/lib/phantomchat/chat-api-receive.ts b/src/lib/phantomchat/chat-api-receive.ts
+index 4b72337..5af52d9 100644
+--- a/src/lib/phantomchat/chat-api-receive.ts
++++ b/src/lib/phantomchat/chat-api-receive.ts
+@@ -28,6 +28,7 @@ export interface IncomingEdit {
+ /** Context injected by ChatAPI for receive handler */
+ export interface ReceiveContext {
+   ownId: string;
++  replay?: (msg: DecryptedMessage) => unknown;
+   history: ChatMessage[];
+   activePeer: string | null;
+   deliveryTracker: {
+@@ -46,6 +47,7 @@ export interface ReceiveContext {
+ /** Result of processing a relay message */
+ export type ReceiveResult =
+   | {action: 'skipped'; reason: string}
++  | {action: 'held'; reason: string}
+   | {action: 'deleted'; conversationId: string}
+   | {action: 'routed_group'; groupId: string}
+   | {action: 'routed_control'}
+@@ -299,6 +301,14 @@ export async function handleRelayMessage(
+     return {action: 'skipped', reason: 'blocked'};
+   }
+ 
++  const {getFriendships} = await import('./friendship');
++  const friendship = getFriendships();
++  const ordinary = !isControlEvent({tags: msg.tags || []}) && !getGroupIdFromRumor({tags: msg.tags || []});
++  if(friendship && msg.from !== ctx.ownId && ordinary && !await friendship.canMessage(msg.from)) {
++    if(friendship.holdIncoming(msg, ctx.replay)) return {action: 'held', reason: 'waiting_for_friendship'};
++    return {action: 'skipped', reason: 'friendship_required'};
++  }
++
+   // 3. Group message routing
+   try {
+     const rumorLike = {
+@@ -389,7 +399,7 @@ export async function handleRelayMessage(
+   }
+ 
+   // 6. Auto-add unknown senders (message request)
+-  const isKnown = await requestStore.isKnownContact(msg.from).catch(() => true);
++  const isKnown = friendship?.hasAccepted(msg.from) || await requestStore.isKnownContact(msg.from).catch(() => true);
+   if(!isKnown && msg.from !== ctx.ownId) {
+     ctx.log('[ChatAPI] auto-adding unknown sender:', msg.from.slice(0, 8) + '...');
+ 
+diff --git a/src/lib/phantomchat/chat-api.ts b/src/lib/phantomchat/chat-api.ts
+index 55957c9..44baac8 100644
+--- a/src/lib/phantomchat/chat-api.ts
++++ b/src/lib/phantomchat/chat-api.ts
+@@ -854,6 +854,9 @@ export class ChatAPI {
+     // these two timestamps landed in different seconds.
+     const timestamp = opts?.timestampSec !== undefined ? opts.timestampSec * 1000 : Date.now();
+     const peerOwnId = this.activePeer;
++    const {getFriendships} = await import('./friendship');
++    const friends = getFriendships();
++    if(friends && peerOwnId && !await friends.canMessage(peerOwnId)) throw new Error('请先建立好友关系。');
+ 
+     this.log('[ChatAPI] sending message:', type, 'id:', messageId, 'peer:', peerOwnId?.slice(0, 8) + '...');
+ 
+@@ -1779,6 +1782,9 @@ export class ChatAPI {
+    * Handle pool state changes (connected relay count changes)
+    */
+   private handlePoolStateChange(connectedCount: number): void {
++    if(connectedCount > 0) {
++      void import('./friendship').then(({getFriendships}) => getFriendships()?.flush()).catch(() => {});
++    }
+     this.log('[ChatAPI] relay pool state change: connectedCount =', connectedCount);
+ 
+     // 0 → >0 edge detection. The pool notifies on every debounced state flush,
+@@ -1863,6 +1869,11 @@ export class ChatAPI {
+    * Delegates to chat-api-receive.ts for testability.
+    */
+   private async handleRelayMessage(msg: DecryptedMessage): Promise<void> {
++    const {getFriendships, isFriendshipControl} = await import('./friendship');
++    if(isFriendshipControl(msg.tags)) {
++      await getFriendships()?.receive(msg.from, msg.content);
++      return;
++    }
+     this.log('[ChatAPI] received relay message:', msg.id.slice(0, 8) + '...');
+ 
+     // Presence (#52): any inbound message is proof the peer is active right now,
+@@ -1881,6 +1892,7 @@ export class ChatAPI {
+     try {
+       const result = await handleRelayMessageImpl(msg, {
+         ownId: this.ownId,
++        replay: fresh => this.handleRelayMessage(fresh),
+         history: this.history,
+         activePeer: this.activePeer,
+         deliveryTracker: this.deliveryTracker,
+diff --git a/src/lib/phantomchat/virtual-mtproto-server.ts b/src/lib/phantomchat/virtual-mtproto-server.ts
+index 996671a..7a8abf0 100644
+--- a/src/lib/phantomchat/virtual-mtproto-server.ts
++++ b/src/lib/phantomchat/virtual-mtproto-server.ts
+@@ -1736,6 +1736,14 @@ export class PhantomChatMTProtoServer {
+     const peerPubkey = await this.cachedGetPubkey(Math.abs(peerId));
+     if(!peerPubkey) return emptyUpdates;
+ 
++    const {getFriendships} = await import('./friendship');
++    const friendship = getFriendships();
++    if(friendship && !await friendship.canMessage(peerPubkey)) {
++      const {toast} = await import('@components/toast');
++      toast('对方同意好友申请后才能发送私聊消息。');
++      return emptyUpdates;
++    }
++
+     try {
+       // ChatAPI.sendText is the SINGLE writer for the IDB row. It carries the
+       // full identity triple (mid + twebPeerId + isOutgoing) AND keys the row
+@@ -2493,6 +2501,15 @@ export class PhantomChatMTProtoServer {
+       return emptyUpdates;
+     }
+ 
++    const {getFriendships} = await import('./friendship');
++    const friendship = getFriendships();
++    if(friendship && !await friendship.canMessage(peerPubkey)) {
++      const {toast} = await import('@components/toast');
++      toast('对方同意好友申请后才能发送私聊消息。');
++      return emptyUpdates;
++    }
++
++
+     // Private key is held by the relay pool inside ChatAPI as raw bytes;
+     // the orchestrator + blossom-upload-progress expect hex.
+     // Retry up to 3 times with 500ms delay — the pool may still be
+diff --git a/src/pages/phantomchat-onboarding-integration.ts b/src/pages/phantomchat-onboarding-integration.ts
+index 0fc7349..0a09a96 100644
+--- a/src/pages/phantomchat-onboarding-integration.ts
++++ b/src/pages/phantomchat-onboarding-integration.ts
+@@ -229,10 +229,17 @@ export async function mountPhantomChatOnboarding(container: HTMLElement): Promis
+         console.warn('[PhantomChatOnboardingIntegration] own profile relay refresh failed:', err);
+       });
+ 
+-      // --- Initialize ChatAPI ---
++      // Prepare friendship routing before ChatAPI subscribes to inbound messages.
++      const friendshipPool = bridge.getRelayPool();
++      const [{initFriendships}, {mountFriendshipEntry}] = await Promise.all([
++        import('@lib/phantomchat/friendship'),
++        import('@components/phantomchat/friendship-ui')
++      ]);
++      const friendships = friendshipPool && initFriendships(identity.publicKey, friendshipPool, record.displayName);
+       const chatAPI = new ChatAPI(identity.publicKey, identity.privateKey);
+       window.__phantomchatChatAPI = chatAPI;
+       server.setChatAPI(chatAPI);
++      if(friendships) mountFriendshipEntry(friendships);
+       console.log('[PhantomChatOnboardingIntegration] ChatAPI initialized');
+ 
+       // --- Initialize GroupAPI ---

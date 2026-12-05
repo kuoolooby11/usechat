@@ -27,6 +27,8 @@ export interface AddP2PContactOptions {
   nickname?: string;
   /** If true, open the chat via `appImManager.setInnerPeer` once state is ready. */
   openChat?: boolean;
+  /** Background contact projection must not switch the current peer. */
+  connect?: boolean;
   /** Timeout in ms to wait for ChatAPI.connect before proceeding. Default 3000. */
   connectTimeoutMs?: number;
   /** Logging tag, e.g. 'contacts-tab' | 'qr-scanner' — aids debugging. */
@@ -255,7 +257,7 @@ export async function addP2PContact(opts: AddP2PContactOptions): Promise<AddP2PC
   // relay pool (can take seconds); subsequent calls are a fast activePeer
   // switch. Bounded wait keeps the UI responsive even if relays are slow.
   const chatAPI = (window as any).__phantomchatChatAPI;
-  if(chatAPI?.connect) {
+  if(opts.connect !== false && chatAPI?.connect) {
     await withTimeout(chatAPI.connect(hexPubkey), opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
   }
 

@@ -1,0 +1,37 @@
+.usechat-friend-entry {
+  width: auto;
+  margin-inline: 0.25rem;
+  padding-inline: 0.5rem;
+  white-space: nowrap;
+}
+
+.usechat-friend-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  margin-inline-start: 0.25rem;
+  border-radius: 999px;
+  background: var(--danger-color);
+  color: white;
+}
+
+.usechat-friend-count[hidden] {
+  display: none;
+}
+
+.usechat-friend-dialog {
+  max-width: min(32rem, calc(100vw - 2rem));
+  max-height: 85dvh;
+  padding: 1rem;
+  border: 0;
+  border-radius: 0.75rem;
+  color: var(--primary-text-color);
+  background: var(--surface-color);
+  overflow-wrap: anywhere;
+}
+
+.usechat-friend-dialog article {
+  padding-block: 0.75rem;
+  border-block-end: 1px solid var(--border-color);
+}

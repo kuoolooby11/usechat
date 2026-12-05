@@ -900,6 +900,9 @@ export class ChatAPI {
     // these two timestamps landed in different seconds.
     const timestamp = opts?.timestampSec !== undefined ? opts.timestampSec * 1000 : Date.now();
     const peerOwnId = this.activePeer;
+    const {getFriendships} = await import('./friendship');
+    const friends = getFriendships();
+    if(friends && peerOwnId && !await friends.canMessage(peerOwnId)) throw new Error('请先建立好友关系。');
 
     this.log('[ChatAPI] sending message:', type, 'id:', messageId, 'peer:', peerOwnId?.slice(0, 8) + '...');
 
@@ -1837,6 +1840,9 @@ export class ChatAPI {
    * Handle pool state changes (connected relay count changes)
    */
   private handlePoolStateChange(connectedCount: number): void {
+    if(connectedCount > 0) {
+      void import('./friendship').then(({getFriendships}) => getFriendships()?.flush()).catch(() => {});
+    }
     this.log('[ChatAPI] relay pool state change: connectedCount =', connectedCount);
 
     // 0 → >0 edge detection. The pool notifies on every debounced state flush,
@@ -1921,6 +1927,11 @@ export class ChatAPI {
    * Delegates to chat-api-receive.ts for testability.
    */
   private async handleRelayMessage(msg: DecryptedMessage): Promise<void> {
+    const {getFriendships, isFriendshipControl} = await import('./friendship');
+    if(isFriendshipControl(msg.tags)) {
+      await getFriendships()?.receive(msg.from, msg.content);
+      return;
+    }
     this.log('[ChatAPI] received relay message:', msg.id.slice(0, 8) + '...');
 
     // Presence (#52): any inbound message is proof the peer is active right now,
