@@ -1,3 +1,4 @@
+// @ts-nocheck -- ws is supplied by the browser test harness without local typings.
 import {once} from 'node:events';
 import {WebSocketServer, type WebSocket} from 'ws';
 import {matchFilters, verifyEvent, type Event, type Filter} from 'nostr-tools';
