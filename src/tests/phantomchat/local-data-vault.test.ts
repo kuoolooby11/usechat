@@ -2,8 +2,8 @@ import {webcrypto} from 'node:crypto';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {createWrappedLocalDataKey, LocalDataVault} from '@lib/phantomchat/local-data-vault';
 
-beforeAll(() => vi.stubGlobal('crypto', webcrypto));
-afterAll(() => vi.unstubAllGlobals());
+beforeAll(() => { vi.stubGlobal('crypto', webcrypto); });
+afterAll(() => { vi.unstubAllGlobals(); });
 
 const owner = 'a'.repeat(64);
 const other = 'b'.repeat(64);
