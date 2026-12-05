@@ -137,8 +137,11 @@ async function main() {
       relays.forEach(relay => relay.reconnect());
       for(const [account, friend] of [[alice, 'Bob'], [bob, 'Alice']] as const) {
         await account.page.reload();
-        const requests = await openRequests(account.page);
-        await requests.getByRole('button', {name: friend, exact: true}).click();
+        if(account === alice) {
+          const requests = await openRequests(account.page);
+          await requests.getByRole('button', {name: friend, exact: true}).click();
+        }
+        // Mobile restores the current chat over the navigation when reloaded.
         await expect(account.page.locator('.bubbles .bubble[data-mid]:visible').filter({hasText: '好友聊天测试'}))
         .toHaveCount(3, {timeout: 45000});
       }
