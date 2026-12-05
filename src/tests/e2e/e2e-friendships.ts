@@ -187,6 +187,40 @@ async function main() {
             db.close();
           }
         }, {own: own.data, id: legacy.id, json: JSON.stringify(legacy)});
+        await alice.page.evaluate(id => sessionStorage.setItem('test-friendship-quota-id', id), legacy.id);
+        await alice.page.addInitScript(() => {
+          const target = sessionStorage.getItem('test-friendship-quota-id');
+          if(!target) return;
+          const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function(value, key) {
+            if(this.name === 'proofs' && value.id === target && value.sealed) {
+              sessionStorage.setItem('test-friendship-quota-hit', 'true');
+              this.transaction.abort();
+              throw new DOMException('Test disk full', 'QuotaExceededError');
+            }
+            return put.call(this, value, key);
+          };
+        });
+        await alice.page.reload();
+        await alice.page.waitForFunction(() => sessionStorage.getItem('test-friendship-quota-hit') === 'true');
+        const preserved = await alice.page.evaluate(async ({own, id}) => {
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open('usechat-friendships');
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          try {
+            return await new Promise<string>((resolve, reject) => {
+              const read = db.transaction('proofs').objectStore('proofs').get([own, id]);
+              read.onsuccess = () => resolve(read.result?.json);
+              read.onerror = () => reject(read.error);
+            });
+          } finally {
+            db.close();
+          }
+        }, {own: own.data, id: legacy.id});
+        assert.equal(preserved, JSON.stringify(legacy), 'failed migration must leave the original signed row intact');
+        await alice.page.evaluate(() => sessionStorage.removeItem('test-friendship-quota-id'));
       }
       relays.forEach(relay => relay.reconnect());
       for(const [account, friend] of [[alice, 'Bob'], [bob, 'Alice']] as const) {
