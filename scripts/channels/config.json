@@ -1334,7 +1334,7 @@
     },
     "src/lib/phantomchat/local-data-migration.ts": {
       "stable": "absent",
-      "preview": "79b390b0333303f9f542225a876c4fa1805692805b36d5952275cf8a7f8fe2fb",
+      "preview": "ec8901cd0deadf071e0d649bdf3d8e302c23cfd3eb70302b994b6e1690c82580",
       "reason": "Browser-enforced version fence and atomic checked record replacement. Same helper in both channels."
     }
   }
