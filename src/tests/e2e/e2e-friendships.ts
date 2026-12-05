@@ -17,6 +17,7 @@ async function verifyNavigation(page: Page, mobile: boolean) {
   const nav = page.locator(mobile ? '#folders-tabs' : '#folders-sidebar');
   const entry = nav.getByRole('button', {name: '好友申请', exact: true});
   await expect(entry).toBeInViewport();
+  await entry.click({trial: true});
   await expect(entry.locator('.usechat-friend-count')).toBeHidden();
   const chats = await nav.locator('[data-filter-id="0"]').boundingBox();
   const groups = await nav.locator('[data-filter-id="3"]').boundingBox();
@@ -113,7 +114,9 @@ async function main() {
       await sendRequest(alice.page, bobNpub, '你好，我是 Alice。');
       await capture(alice.page, 'sent-desktop');
       bob = await profile('Bob', false);
-      await expect(bob.page.getByRole('button', {name: '好友申请，1 条待处理'})).toBeVisible({timeout: 35000});
+      const unreadEntry = bob.page.getByRole('button', {name: '好友申请，1 条待处理'});
+      await expect(unreadEntry).toBeVisible({timeout: 35000});
+      await unreadEntry.click({trial: true});
       await capture(bob.page, 'badge-mobile');
       const reopened = await openRequests(bob.page);
       const pending = reopened.getByTestId('friend-request').filter({hasText: '你好，我是 Alice。'});
