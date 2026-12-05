@@ -2,7 +2,7 @@ import {finalizeEvent, verifyEvent} from 'nostr-tools/pure';
 import {createGiftWrap, createRumor, createSeal, type NTNostrEvent} from './nostr-crypto';
 import {getContactPrefs, setContactPrefs} from './contact-prefs';
 import {getDeletedPeer, getMapping} from './virtual-peers-db';
-import {openLocalDataVault} from './local-data-keys';
+import {startLocalDataSession} from './local-data-session';
 import type {LocalDataEnvelope, LocalDataVault} from './local-data-vault';
 import {openVersionedLocalStore, replaceMigratedRecord, sealMigrationRecord, StorageUpgradeBlocked} from './local-data-migration';
 import {isLocalPhantom} from './sender-gate';
@@ -100,7 +100,7 @@ class Friendships extends EventTarget {
 
   constructor(readonly own: string, private pool: Transport, private nickname: string, identitySecret: Uint8Array) {
     super();
-    this.vault = openLocalDataVault(own, identitySecret).finally(() => identitySecret.fill(0));
+    this.vault = startLocalDataSession(own, identitySecret);
     window.addEventListener('pagehide', () => this.close(), {once: true});
     window.addEventListener('phantomchat:session-locked', () => this.close(), {once: true});
     this.changes?.addEventListener('message', event => {
