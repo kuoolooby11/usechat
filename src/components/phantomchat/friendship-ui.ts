@@ -97,6 +97,14 @@ export function mountFriendshipEntry(service: Service) {
     }
     if(!dialog.open) return;
     list.replaceChildren();
+    if(service.upgradeBlocked) {
+      status.textContent = '本地数据升级被旧标签页或后台任务阻塞。请关闭其他 UseChat 标签页，然后重试。';
+      list.append(action('重试数据升级', async() => {
+        await service.retryStorage();
+        if(!service.upgradeBlocked) status.textContent = '';
+      }));
+      return;
+    }
     const friends = document.createElement('h3');
     friends.textContent = '好友列表';
     list.append(friends);
