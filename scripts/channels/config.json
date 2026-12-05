@@ -1324,8 +1324,8 @@
     },
     "src/lib/phantomchat/local-data-vault.ts": {
       "stable": "absent",
-      "preview": "06f7923e762ff015477453a7e04f96058b5abf7e7de118da869a105c12afd401",
-      "reason": "Web Crypto wrapping and record encryption shared by both builds. Friendship proofs are the first reader and writer."
+      "preview": "45484d2aefc7d50c9f22ebc16d3b905c2aec3eae28ab0268c8b2812be6f73cb4",
+      "reason": "Adds binary vault operations and an unconnected encrypted attachment chunk codec. Existing record envelope formats and attachment cache behavior stay compatible."
     },
     "src/lib/phantomchat/local-data-keys.ts": {
       "stable": "absent",
@@ -1336,6 +1336,11 @@
       "stable": "absent",
       "preview": "ec8901cd0deadf071e0d649bdf3d8e302c23cfd3eb70302b994b6e1690c82580",
       "reason": "Browser-enforced version fence and atomic checked record replacement. Same helper in both channels."
+    },
+    "src/lib/phantomchat/local-data-attachment.ts": {
+      "stable": "absent",
+      "preview": "003f6480c01c1ad8139bf4a75d04ab084cfc4956969756b8aaf55ffafa650641",
+      "reason": "Adds binary vault operations and an unconnected encrypted attachment chunk codec. Existing record envelope formats and attachment cache behavior stay compatible."
     }
   }
 }
