@@ -183,7 +183,7 @@ export function createAddContactForm(opts: AddContactFormOptions): AddContactFor
   const segment = el('div', SIDE_CSS + 'display:flex;gap:4px;padding:4px;border-radius:10px;background:var(--light-secondary-text-color, rgba(127,127,127,.12));margin-top:.5rem;margin-bottom:1.25rem;');
   segment.setAttribute('role', 'tablist');
   const segButtons = new Map<ContactKind, HTMLButtonElement>();
-  let kind: ContactKind = 'phantom';
+  let kind: ContactKind = 'human';
 
   const addSegButton = (k: ContactKind) => {
     const b = el('button', SEGMENT_CSS, KIND_LABELS[k]);
@@ -272,7 +272,8 @@ export function createAddContactForm(opts: AddContactFormOptions): AddContactFor
   // Voice Models is on, or (PhantomOps) its server has them.
   const voicePicker = createNewContactVoicePicker();
   providerBox.append(providerPicker.trigger, tokenField.container, providerStatus, modelField, voicePicker.container);
-  inputWrapper.append(nameField.container, npubField.container, scanList, providerBox);
+  const verification = new InputField({label: '验证留言（可选）' as any, maxLength: 240, plainText: true});
+  inputWrapper.append(nameField.container, npubField.container, verification.container, scanList, providerBox);
 
   // --- Toggles: the Edit pane's checkbox Rows ----------------------------
   const makeToggleRow = (text: 'Notifications', checked: boolean, testId: string) => {
@@ -322,6 +323,7 @@ export function createAddContactForm(opts: AddContactFormOptions): AddContactFor
 
   const setKind = (k: ContactKind) => {
     kind = k;
+    verification.container.hidden = k !== 'human';
     segButtons.forEach((b, key) => {
       const on = key === k;
       b.setAttribute('aria-selected', String(on));
@@ -461,8 +463,9 @@ export function createAddContactForm(opts: AddContactFormOptions): AddContactFor
   const syncSubmit = () => {
     const why = loading();
     toggleDisability([submitBtn], busy || !!why);
-    submitBtn.title = why || 'Add contact';
-    submitBtn.setAttribute('aria-label', why || 'Add contact');
+    const label = why || (kind === 'human' ? '发送好友申请' : 'Add contact');
+    submitBtn.title = label;
+    submitBtn.setAttribute('aria-label', label);
   };
 
   /** Bumped per voice lookup, so a late answer for an old provider/token is dropped. */
@@ -770,6 +773,21 @@ export function createAddContactForm(opts: AddContactFormOptions): AddContactFor
       return;
     }
     try {
+      if(submit.kind === 'human') {
+        const [{getFriendships}, {decodePubkey}] = await Promise.all([
+          import('@lib/phantomchat/friendship'),
+          import('@lib/phantomchat/nostr-identity')
+        ]);
+        const service = getFriendships();
+        if(!service) {
+          errorEl.textContent = '好友申请尚未就绪，请重试。';
+          return;
+        }
+        const peer = decodePubkey(submit.npub);
+        await service.sendRequest(peer, verification.value);
+        errorEl.textContent = service.hasAccepted(peer) ? '你们已经是好友。' : '申请已保存，等待对方同意。';
+        return;
+      }
       const result = await addTypedContact(managers, submit);
       opts.onDone();
       onContactAdded?.(result.peerIdTweb, result.displayName);
@@ -791,7 +809,7 @@ export function createAddContactForm(opts: AddContactFormOptions): AddContactFor
     });
   });
 
-  setKind('phantom');
+  setKind('human');
 
   // Provider is desktop-only and needs the bundled engine's provider list.
   void canAddProviders().then((ok) => {

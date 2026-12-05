@@ -1,0 +1,73 @@
+#folders-tabs > [data-filter-id="0"] {
+  order: -2;
+}
+
+#folders-tabs > .usechat-friend-strip {
+  order: -1;
+}
+
+.usechat-friend-entry {
+  position: relative;
+  white-space: nowrap;
+}
+
+.usechat-friend-rail {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.usechat-friend-icon {
+  font-size: 22px;
+  line-height: 22px;
+}
+
+.usechat-friend-count {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: calc(50% + 6px);
+  display: grid;
+  place-items: center;
+  min-width: 1.1rem;
+  height: 1.1rem;
+  padding-inline: .2rem;
+  border-radius: 999px;
+  background: var(--danger-color, #cb2431);
+  color: white;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.usechat-friend-count[hidden] {
+  display: none;
+}
+
+.usechat-friend-dialog {
+  width: min(32rem, calc(100vw - 1.5rem));
+  max-height: 85dvh;
+  padding: 1rem;
+  overflow: auto;
+  border: 0;
+  border-radius: .75rem;
+  color: var(--primary-text-color);
+  background: var(--surface-color);
+  overflow-wrap: anywhere;
+}
+
+.usechat-friend-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.usechat-friend-dialog > header > button {
+  width: auto;
+}
+
+.usechat-friend-dialog article {
+  padding-block: .75rem;
+  border-block-end: 1px solid var(--border-color);
+}
