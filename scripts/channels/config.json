@@ -4,8 +4,8 @@
   "compatibilityApprovals": {
     "src/lib/phantomchat/nostr-crypto.ts": {
       "stable": "0ff6186d32bd22049792d3ac9946dc9347f890b699382bd2998ad288ac78ea23",
-      "preview": "0025a29b9203bb6ab09ff1a6e1b29725ffc49a1cfec16c2283dfde0d0513481e",
-      "reason": "Authenticate pc-v2 messages with an encrypted sender signature. Reject unsigned inbound v2 while retaining existing IDs and signed NIP-17 delivery for local legacy retries. No schema, identity or stored history migration. Requires independent content review."
+      "preview": "570f30a0a4056be35c18712665037c2ea078a13bdf0cba1e7ad37102e4f385a3",
+      "reason": "Authenticate pc-v2 messages with an encrypted sender signature. Reject unsigned inbound v2 while retaining existing IDs and signed NIP-17 delivery for local legacy retries. No schema, identity or stored history migration. Requires independent content review. Normal direct-message wraps add a nonce inside the authenticated/encrypted rumor for separate same-clock sends. Existing rumors, signatures, retries, schemas and row identity remain readable."
     },
     "src/components/sortedDialogList.ts": {
       "stable": "dad45f3fd20af6be70984d713311996deb8a6a500f6d0fcf957e464be8e0af84",
