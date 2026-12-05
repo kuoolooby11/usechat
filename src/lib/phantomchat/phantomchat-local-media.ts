@@ -1,152 +1,183 @@
-/*
- * PhantomChat.chat — local media store.
- *
- * Persists the user's OWN outgoing media blobs (voice notes, images) in
- * IndexedDB, keyed by a stable id assigned at record time. This decouples the
- * UI from the (slow, flaky) Blossom upload:
- *
- *   - The just-recorded bubble plays INSTANTLY from here — no Blossom round-trip
- *     and no decrypt — and survives a page reload.
- *   - The encrypted upload to Blossom runs in the background; it's only needed
- *     so the PEER (and the user's other devices) can fetch the file. Playback on
- *     THIS device never waits on it.
- *
- * LRU-capped: once a file is on Blossom the local copy is just a fast-path cache,
- * so old entries are evicted to bound disk use. `getLocalMedia` returning null
- * is fine — the renderer falls back to the Blossom URL + decrypt.
- */
-
-import {closeOnVersionChange} from './idb-close-on-versionchange';
+/** Account-scoped encrypted cache for outgoing attachment bytes. */
+import {openEncryptedAttachment, writeEncryptedAttachment} from './local-data-attachment';
+import {openVersionedLocalStore} from './local-data-migration';
+import {getLocalDataSession} from './local-data-session';
+import type {LocalDataEnvelope} from './local-data-vault';
 
 const DB_NAME = 'phantomchat-local-media';
-const STORE = 'media';
-const DB_VERSION = 1;
+const MANIFESTS = 'encrypted-media';
+const CHUNKS = 'encrypted-media-chunks';
 const MAX_ENTRIES = 200;
 
-interface LocalMediaRow {
-  id: string;
-  // Stored as raw bytes (not a Blob): ArrayBuffers structured-clone reliably
-  // across every IndexedDB impl, whereas Blob round-tripping is patchy. The
-  // Blob is reconstructed on read.
-  bytes: ArrayBuffer;
-  mimeType: string;
-  savedAt: number;
-}
+type MediaManifest = {owner: string; id: string; generation: string; savedAt: number; sealed: LocalDataEnvelope};
+type MediaChunk = {owner: string; generation: string; key: string; sealed: LocalDataEnvelope};
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-
-function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(closeOnVersionChange(request.result, () => { dbPromise = null; }));
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result;
-      if(!db.objectStoreNames.contains(STORE)) {
-        const store = db.createObjectStore(STORE, {keyPath: 'id'});
-        store.createIndex('savedAt', 'savedAt', {unique: false});
-      }
-    };
+function openDB() {
+  return openVersionedLocalStore(DB_NAME, 2, db => {
+    // The old media store has no owner field. Preserve it for explicit,
+    // ownership-verified recovery, and never return its unauthenticated bytes.
+    if(!db.objectStoreNames.contains(MANIFESTS)) {
+      const store = db.createObjectStore(MANIFESTS, {keyPath: ['owner', 'id']});
+      store.createIndex('savedAt', ['owner', 'savedAt']);
+      db.createObjectStore(CHUNKS, {keyPath: ['owner', 'generation', 'key']});
+    }
   });
 }
 
-function getDB(): Promise<IDBDatabase> {
-  if(!dbPromise) {
-    dbPromise = openDB().catch((err) => {
-      dbPromise = null;
-      throw err;
-    });
-  }
-  return dbPromise;
+function read<T>(request: IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
 }
 
-/**
- * Persist a media blob under `id` (best-effort — a storage failure must never
- * break sending, only the local fast-path). Evicts oldest entries past the cap.
- */
+function commit(tx: IDBTransaction) {
+  return new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Local media write aborted'));
+  });
+}
+
+function removeChunks(tx: IDBTransaction, owner: string, generation: string) {
+  tx.objectStore(CHUNKS).delete(IDBKeyRange.bound([owner, generation], [owner, generation, []]));
+}
+
+/** Save chunks first and publish the manifest only after their commits. */
 export async function putLocalMedia(id: string, blob: Blob): Promise<void> {
+  const session = getLocalDataSession();
+  if(!session) return;
+  const {owner} = session;
+  let db: IDBDatabase | undefined;
+  const generation = crypto.randomUUID();
   try {
-    const mimeType = blob.type || 'application/octet-stream';
-    const bytes = await blob.arrayBuffer();
-    const db = await getDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      const row: LocalMediaRow = {id, bytes, mimeType, savedAt: Date.now()};
-      tx.objectStore(STORE).put(row);
+    const vault = await session.vault;
+    const connection = db = await openDB();
+    const manifest = await writeEncryptedAttachment(vault, id, blob, async(key, sealed) => {
+      if(getLocalDataSession() !== session) throw new Error('Local data session ended');
+      const tx = connection.transaction(CHUNKS, 'readwrite');
+      const finished = commit(tx);
+      const row: MediaChunk = {owner, generation, key, sealed};
+      tx.objectStore(CHUNKS).put(row);
+      await finished;
     });
-    void evictOldest();
+    if(getLocalDataSession() !== session) throw new Error('Local data session ended');
+
+    const tx = connection.transaction([MANIFESTS, CHUNKS], 'readwrite');
+    const finished = commit(tx);
+    const store = tx.objectStore(MANIFESTS);
+    const lookup = store.get([owner, id]);
+    lookup.onsuccess = () => {
+      if(getLocalDataSession() !== session) { tx.abort(); return; }
+      if(lookup.result) {
+        // The id is a content hash. Keep any already published generation so
+        // concurrent readers can finish streaming it without missing chunks.
+        removeChunks(tx, owner, generation);
+        return;
+      }
+      const row: MediaManifest = {owner, id, generation, savedAt: Date.now(), sealed: manifest};
+      store.put(row);
+      const index = store.index('savedAt');
+      const range = IDBKeyRange.bound([owner, 0], [owner, Infinity]);
+      const count = index.count(range);
+      count.onsuccess = () => {
+        let excess = count.result - MAX_ENTRIES;
+        if(excess <= 0) return;
+        const oldest = index.openCursor(range);
+        oldest.onsuccess = () => {
+          const cursor = oldest.result;
+          if(!cursor || excess-- <= 0) return;
+          removeChunks(tx, owner, (cursor.value as MediaManifest).generation);
+          cursor.delete();
+          cursor.continue();
+        };
+      };
+    };
+    await finished;
   } catch{
-    // best-effort cache write; sending proceeds via the Blossom upload regardless
+    // Local cache failure must not interrupt the independent encrypted upload.
+    if(db) {
+      try {
+        const tx = db.transaction(CHUNKS, 'readwrite');
+        const finished = commit(tx);
+        removeChunks(tx, owner, generation);
+        await finished;
+      } catch{}
+    }
+  } finally {
+    db?.close();
+  }
+}
+
+/** Read at most one encrypted chunk per pull. Cancel the stream to release the handle. */
+export async function streamLocalMedia(id: string): Promise<{stream: ReadableStream<Uint8Array>; size: number; type: string} | null> {
+  const session = getLocalDataSession();
+  if(!session) return null;
+  const {owner} = session;
+  let db: IDBDatabase | undefined;
+  try {
+    const vault = await session.vault;
+    const connection = db = await openDB();
+    const row = await read<MediaManifest | undefined>(connection.transaction(MANIFESTS).objectStore(MANIFESTS).get([owner, id]));
+    if(!row || getLocalDataSession() !== session) { connection.close(); return null; }
+    const file = await openEncryptedAttachment(vault, id, row.sealed, async(key) => {
+      if(getLocalDataSession() !== session) throw new Error('Local data session ended');
+      const chunk = await read<MediaChunk | undefined>(connection.transaction(CHUNKS).objectStore(CHUNKS).get([owner, row.generation, key]));
+      return chunk?.sealed;
+    });
+    const reader = file.stream.getReader();
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const {done, value} = await reader.read();
+          if(done) { connection.close(); controller.close(); }
+          else controller.enqueue(value);
+        } catch(error) {
+          connection.close();
+          throw error;
+        }
+      },
+      async cancel() { connection.close(); await reader.cancel(); }
+    }, {highWaterMark: 0});
+    return {size: file.size, type: file.type, stream};
+  } catch{
+    db?.close();
+    return null;
   }
 }
 
 export async function getLocalMedia(id: string): Promise<Blob | null> {
   try {
-    const db = await getDB();
-    return await new Promise<Blob | null>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const req = tx.objectStore(STORE).get(id);
-      req.onsuccess = () => {
-        const row = req.result as LocalMediaRow | undefined;
-        resolve(row ? new Blob([row.bytes], {type: row.mimeType}) : null);
-      };
-      req.onerror = () => reject(req.error);
-    });
+    const file = await streamLocalMedia(id);
+    return file ? await new Response(file.stream, {headers: {'Content-Type': file.type}}).blob() : null;
   } catch{
     return null;
   }
 }
 
-export async function deleteLocalMedia(id: string): Promise<void> {
+async function deleteMedia(id?: string) {
+  const session = getLocalDataSession();
+  if(!session) return;
+  let db: IDBDatabase | undefined;
   try {
-    const db = await getDB();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.objectStore(STORE).delete(id);
-    });
-  } catch{ /* ignore */ }
+    db = await openDB();
+    const tx = db.transaction([MANIFESTS, CHUNKS], 'readwrite');
+    const finished = commit(tx);
+    const store = tx.objectStore(MANIFESTS);
+    const range = id === undefined ? IDBKeyRange.bound([session.owner], [session.owner, []]) : IDBKeyRange.only([session.owner, id]);
+    const request = store.openCursor(range);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if(!cursor) return;
+      const row = cursor.value as MediaManifest;
+      removeChunks(tx, row.owner, row.generation);
+      cursor.delete();
+      cursor.continue();
+    };
+    await finished;
+  } catch{} finally {
+    db?.close();
+  }
 }
 
-/** Wipe the whole local media store (call on logout/lock). */
-export async function clearLocalMedia(): Promise<void> {
-  try {
-    const db = await getDB();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.objectStore(STORE).clear();
-    });
-  } catch{ /* ignore */ }
-}
-
-// Evict oldest rows beyond MAX_ENTRIES (the Blossom copy is the durable source).
-async function evictOldest(): Promise<void> {
-  try {
-    const db = await getDB();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      const store = tx.objectStore(STORE);
-      const countReq = store.count();
-      countReq.onsuccess = () => {
-        const excess = countReq.result - MAX_ENTRIES;
-        if(excess <= 0) return;
-        let removed = 0;
-        // 'savedAt' index ascends oldest-first.
-        store.index('savedAt').openCursor().onsuccess = (e) => {
-          const cursor = (e.target as IDBRequest<IDBCursorWithValue>).result;
-          if(!cursor || removed >= excess) return;
-          cursor.delete();
-          removed++;
-          cursor.continue();
-        };
-      };
-    });
-  } catch{ /* ignore */ }
-}
+export function deleteLocalMedia(id: string) { return deleteMedia(id); }
+export function clearLocalMedia() { return deleteMedia(); }
