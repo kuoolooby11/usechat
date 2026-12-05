@@ -224,8 +224,8 @@
     },
     "src/lib/phantomchat/virtual-mtproto-server.ts": {
       "stable": "b23eb84b2b32d30fd5c8d02fcc9a582882dbc19fbba654c1be0bd640a091a40e",
-      "preview": "b0bc7b3bcec901d9e962af4cd0916e8f55dd9578e149be8621d784abcdf53e43",
-      "reason": "Session freshness: no new databases or schema versions. Optional archiveUpdatedAt millis field on existing group records; missing stamps retain legacy merging, explicit stamps preserve archive/unarchive intent across unrelated updates. Existing kind-30078 groups payload/version and durable deletion semantics retained. Groups nudges reuse the existing authenticated self-control envelope; older clients discard the unknown domain. Sync status/send guards and selected-history prioritization are ephemeral UI/runtime state only. Requires independent exact-head compatibility review. Brutal-delete fix (a delete is final): deleted contacts are blocked on every inbound path via the existing durable deleted-peer row (isContactDeleted, consulted by isBlocked and receive gate 0a); deleted chats are tombstoned FIRST, the tombstone row may carry the deleted eventIds (optional field, capped), and reads purge pre-watermark rows. No schema/version change, no new store or index, no wire change. Switching back to Stable is safe: Stable ignores the extra eventIds field and reads the same watermark and deleted-peer rows (it simply does not block on them)."
+      "preview": "4dc3cf6a00786dd7fa884370c3f7278ecc5500bf8d6f1593c190b5c658d5c3f2",
+      "reason": "Checks friendship before optimistic sends and uploads, without changing message IDs, records or history reads."
     },
     "src/components/dialogsContextMenu.ts": {
       "stable": "95cb488c369560065eaef66688ec496962cf1011c245d104788ae649a546daf1",
@@ -244,8 +244,8 @@
     },
     "src/pages/phantomchat-onboarding-integration.ts": {
       "stable": "5dcb137562b5fa7002b281bd18dc1133fc1137691709cce38ab4b1b23f85cf00",
-      "preview": "378fb39c4054a9f82b14b23609f136463b95f4be14e07779164c5b8fcf043e1e",
-      "reason": "PR494 automatic sync recovery: bounded network/read attempts, cancellation fences, capped retries and throttled socket recovery. Cached groups/drafts remain intact; verified unapplied deltas retain per-peer send guards. Removes manual Retry and offline queue feedback. No persistent schema, identity, encryption or CRDT payload changes. Independent exact-head review required. Account catalog: additive account-scoped cache and optional folder/archive revision fields; existing group/identity/message database versions and wire records remain readable. Per-device encrypted shards preserve offline edits and permanent deletion proofs; both clients require catalog-capable Preview. Existing sync/send recovery remains guarded. Unit and real Linux Electron/PWA convergence plus old-frontend group-store reopening are required before publication; independent exact-head review requested. Catalog convergence repair: additive cache/wire format unchanged. Successful catalog reads repair missing or misplaced worker dialog rows and remove only orphan dialog projections after a fresh group-store recheck, independently of legacy metadata availability; history, records, identity and drafts remain intact. Synthetic group/session peers bypass Telegram channel pts polling; relay catch-up remains unchanged. Revision-zero folder migration retains existing legacy local modification/publication stamps. Unit regressions and real Linux Electron/PWA acceptance required; independent exact-head review requested. PR515: wires tagged shard reads and enables sharding only for the max-wins, tombstone-free read-state domain; no schema, identity or encryption change. Starts networking and chat only with a successfully unlocked identity. Uses that same in-memory identity for profile signing; the Stable backport preserves its own chat and sync implementations. Consumes only public identity metadata plus the separately authenticated in-memory identity. The messaging, sync and crypto paths are unchanged."
+      "preview": "e69c9ec99504971dc0826f187bcc12e59cb65092c8492429d3bc470aacf29272",
+      "reason": "Starts the friendship service after identity unlock and before registering ChatAPI callbacks, without changing credential storage."
     },
     "src/components/autonomousDialogList/base.ts": {
       "stable": "c6fda43198d2a012cbc2c3eee21426f39e369589960f76527593c9906a9a9a8e",
@@ -594,8 +594,8 @@
     },
     "src/lib/phantomchat/chat-api-receive.ts": {
       "stable": "c52b56fdef74621b7e023be5712120d3ccc5dc7a97b998503f46eaa774a47a63",
-      "preview": "56184c6031f0d49122a6d42e9abe3c7fe4d19745f2539d43c96f26ced3c32005",
-      "reason": "Sender gate: 1:1 messages and group_create from non-contacts (not own devices, not local phantoms) are dropped before tombstone, mapping persistence and storage; unknown senders are held in memory until contacts sync settles, then replayed or dropped. The auto-add message-request write is removed, so strangers no longer get mapping/request rows. Fails open on lookup errors. No IndexedDB schema/version change, no new store or index, no stored-row format change; Stable reads everything Preview writes and vice versa. Switching back to Stable only restores the old (leaky) auto-add behaviour. Additional change: PR501 strips a whole-payload bracketed engine gate envelope ([Approval needed... POST /api/v1/gates/...]) to a neutral localized placeholder at receive, before persistence; quoted envelopes pass untouched; no stored-format, schema or protocol change. langPack 25->26. PR501 review follow-up (caption strip): the envelope match now runs on the rendered bubble text in both receive paths, file captions included - the !fileMetadata guard is gone. Receive-path only; no stored-format, schema or wire change. PR501 review follow-up 2 (metadata caption): the DM stored chatMessage.fileMetadata and the group rumor media metadata now carry the sanitized placeholder caption too - the live media renderer reads fileMetadata.caption directly and the group projection falls back to it when content is empty. Receive-path only; no stored-format, schema or wire change. Phantom group requests (docs/GROUP-REQUESTS.md): a phantom asks the admin's app to add/remove a Phantom contact or retitle a session, and the app makes the change as admin through the existing addMember/removeMember/updateGroupInfo paths after checking the rules (planGroupRequest). New request/answer rumors tagged phantomchat-group-request + control, no group tag, one recipient, no self copy; older clients drop them on the control tag and the receive path drops them before render. New optional GroupRecord.autoName string (the name an automatic rename last gave a session; absent = unknown, so a legacy non-default name counts as human-set); legacy readers ignore it and the groups CRDT carries the whole v2 record unchanged. New bounded localStorage key 'phantomchat:group-requests-seen' (request-id replay guard). No schema version, database, identity, encryption or required wire-field change; existing control payloads unchanged. Independent exact-head content review required. Brutal-delete fix (a delete is final): deleted contacts are blocked on every inbound path via the existing durable deleted-peer row (isContactDeleted, consulted by isBlocked and receive gate 0a); deleted chats are tombstoned FIRST, the tombstone row may carry the deleted eventIds (optional field, capped), and reads purge pre-watermark rows. No schema/version change, no new store or index, no wire change. Switching back to Stable is safe: Stable ignores the extra eventIds field and reads the same watermark and deleted-peer rows (it simply does not block on them)."
+      "preview": "f24f0242b568047602a228bedccda36cf932fe2c78104d566c51eb04ba6001ee",
+      "reason": "Gates regular DMs on accepted friendship and retains existing message formats, encryption and identity keys."
     },
     "src/lib/phantomchat/desktop-api.ts": {
       "stable": "580e9804a101a8241a133c70d320860a2e82c001b8a1052c729edb262f53b73c",
@@ -789,8 +789,8 @@
     },
     "src/components/sidebarRight/tabs/addContact.ts": {
       "stable": "absent",
-      "preview": "89aba2c144cc78122a39a925979ca07084c6e07fd9a370b6f70dd263654e6304",
-      "reason": "Creating a local phantom registers its pubkey with the in-memory sender gate (rememberLocalPhantom) so its greeting is not dropped before the contact row lands. Memory only, nothing persisted. No IndexedDB schema/version change, no new store or index, no stored-row format change; Stable reads everything Preview writes and vice versa. #506 round 2: passes newContactVoiceHint to the Voice ID picker so it shows greyed out with the reason instead of hidden. UI only; no storage, schema, wire or IPC change. Local tools always on (desktop): the native Allow dialog is gone (LocalToolsHost has no confirm; ON is silent), the New Contact pane has no Local tools toggle and grants Phantom and Provider contacts on add, and the Edit pane switch (Phantom and Provider) is the only off control, with a \"Local access not allowed\" chip + Enable. local-access.json format and the localTools IPC shape are unchanged (the contact name arg is still sent and now ignored); contact-prefs localTools stays as a rollback mirror and gates nothing. Web app unaffected: local tools stay desktop-only."
+      "preview": "26d58f1c8810166f044cb8a5da516cce9a15ea67cf24c8b7240bbf3e21a1ad11",
+      "reason": "Human add submits a signed request. Local phantom and provider paths preserve their existing behavior and data formats."
     },
     "src/components/sidebarLeft/tabs/editProfile/index.ts": {
       "stable": "6543bd694a0c7eee5d577a659f6e3de8b941beaffce9299f4a5095239a6817a9",
@@ -874,8 +874,8 @@
     },
     "src/lib/phantomchat/add-p2p-contact.ts": {
       "stable": "91c6a1f8be4148cf11a95988723a7fc20d45744565501e985bd7823b116d941d",
-      "preview": "0266ec4215669b83fca27cd8aa8255f0cdd7c3a03b7b0ba282d3b23f2bda1151",
-      "reason": "Local tools switch for legacy Phantom contacts: reads the cached kind-0 bot flag (localStorage, read-only) to type an untyped contact; no stored or wire format change."
+      "preview": "be6e90234c68e377dbaf9e9058fe325088ac17942361ed4067a0ffb2c1368023",
+      "reason": "Optional navigation when materializing accepted contacts. Uses the existing mapping and contacts sync write format."
     },
     "src/lib/phantomchat/contact-kind.ts": {
       "stable": "absent",
@@ -1164,8 +1164,8 @@
     },
     "src/lib/phantomchat/chat-api.ts": {
       "stable": "d34d6ed420e040e3d4db956866ae00f158931bde84731a9f9123cff5f439fc63",
-      "preview": "b5f7ff2ac50c31b0aacc3f84f2d17f00807d3e70613566fa403202bdf63868ea",
-      "reason": "PR494 automatic sync recovery: bounded network/read attempts, cancellation fences, capped retries and throttled socket recovery. Cached groups/drafts remain intact; verified unapplied deltas retain per-peer send guards. Removes manual Retry and offline queue feedback. No persistent schema, identity, encryption or CRDT payload changes. Independent exact-head review required. Account catalog: additive account-scoped cache and optional folder/archive revision fields; existing group/identity/message database versions and wire records remain readable. Per-device encrypted shards preserve offline edits and permanent deletion proofs; both clients require catalog-capable Preview. Existing sync/send recovery remains guarded. Unit and real Linux Electron/PWA convergence plus old-frontend group-store reopening are required before publication; independent exact-head review requested. PR515: additive tagged-event relay query for read-state shards; missing relay responses remain errors. No stored-schema, identity or encryption change. Brutal-delete fix (a delete is final): deleted contacts are blocked on every inbound path via the existing durable deleted-peer row (isContactDeleted, consulted by isBlocked and receive gate 0a); deleted chats are tombstoned FIRST, the tombstone row may carry the deleted eventIds (optional field, capped), and reads purge pre-watermark rows. No schema/version change, no new store or index, no wire change. Switching back to Stable is safe: Stable ignores the extra eventIds field and reads the same watermark and deleted-peer rows (it simply does not block on them). First-send deduplication: commits the existing pending row under the canonical rumor ID before relay/direct hand-off, then matches receipts under that same ID. The established row fields, peer ID, timestamp and mid survive rekeying. No schema, encryption or shared sync format changes."
+      "preview": "7b569650918f87c9ec6e0eaa35118b563ed90d7260d28ec37849be6bed89c29d",
+      "reason": "Routes encrypted friendship control messages outside chat history and flushes the existing signed-proof outbox on reconnect. Existing message format and IDs are unchanged in this review."
     },
     "src/lib/phantomchat/phantomchat-device-sync.ts": {
       "stable": "3d01603a916e0dce0c67056e989960c8566639031ea3d64da4c033f50f9c0a1b",
@@ -1311,6 +1311,16 @@
       "stable": "absent",
       "preview": "02321a13dcf2ba901c5e00f75bca30f26ef96b015adb64a720b5eade7ad5abd2",
       "reason": "Keeps transient identities in page memory. Broadcasts a secret-free sign-out across both channels and clears the live transport."
+    },
+    "src/components/phantomchat/friendship-ui.ts": {
+      "stable": "absent",
+      "preview": "f52dbfc6f774a5d4f551f264fc27dac8b5d4de67b768676d7bda8c68f8d8e4d6",
+      "reason": "Chinese request inbox, unread notification and friend list. Reads the isolated signed proof store through the friendship service."
+    },
+    "src/lib/phantomchat/friendship.ts": {
+      "stable": "absent",
+      "preview": "2b2ac33d6c48e52e7113d41b50b6fd30f943447f19ceceb2e9f10104e1eb8dd5",
+      "reason": "Adds a separate owner-scoped IndexedDB for signed proofs. No migration or modification of existing contacts, credentials or history database schemas. Older clients can ignore the tagged controls."
     }
   }
 }
