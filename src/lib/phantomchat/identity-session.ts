@@ -16,6 +16,7 @@ function endLocalSession() {
   temporaryIdentity = undefined;
   currentNpub = undefined;
   clearConversationKeyCache();
+  window.dispatchEvent(new Event('phantomchat:session-locked'));
   try {
     window.__phantomchatChatAPI?.disconnect();
   } finally {

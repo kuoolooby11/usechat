@@ -2,6 +2,8 @@ import {finalizeEvent, verifyEvent} from 'nostr-tools/pure';
 import {createGiftWrap, createRumor, createSeal, type NTNostrEvent} from './nostr-crypto';
 import {getContactPrefs, setContactPrefs} from './contact-prefs';
 import {getDeletedPeer, getMapping} from './virtual-peers-db';
+import {openLocalDataVault} from './local-data-keys';
+import type {LocalDataEnvelope, LocalDataVault} from './local-data-vault';
 import {closeOnVersionChange} from './idb-close-on-versionchange';
 import {isLocalPhantom} from './sender-gate';
 import {getMessageRequestStore} from './message-requests';
@@ -81,7 +83,13 @@ function openStore(): Promise<IDBDatabase> {
 }
 
 interface StoredProof {own: string; id: string; json: string; queued?: boolean; lastAttempt?: number}
+type DiskProof = StoredProof & {sealed?: LocalDataEnvelope};
+const proofNamespace = 'usechat-friendships/proofs';
+
 class Friendships extends EventTarget {
+  private closed = false;
+  private readonly vault: Promise<LocalDataVault>;
+  private readonly interval: ReturnType<typeof setInterval>;
   private proofs = new Map<string, Proof>();
   private queued = new Map<string, StoredProof>();
   private entries: FriendEntry[] = [];
@@ -93,54 +101,94 @@ class Friendships extends EventTarget {
   private materialize = new Map<string, Promise<void>>();
   private held = new Map<string, {msg: DecryptedMessage; expires: number; replay: (msg: DecryptedMessage) => unknown}>();
 
-  constructor(readonly own: string, private pool: Transport, private nickname: string) {
+  constructor(readonly own: string, private pool: Transport, private nickname: string, identitySecret: Uint8Array) {
     super();
+    this.vault = openLocalDataVault(own, identitySecret).finally(() => identitySecret.fill(0));
+    window.addEventListener('pagehide', () => this.close(), {once: true});
+    window.addEventListener('phantomchat:session-locked', () => this.close(), {once: true});
     this.changes?.addEventListener('message', event => {
       if(event.data === this.own) void this.schedule(() => this.refreshFromDisk()).catch(() => {});
     });
     const load = this.refreshFromDisk();
     this.serial = load.catch(() => {});
     void load.then(() => this.flush()).catch(() => {});
-    setInterval(() => { void this.flush().catch(() => {}); }, RETRY_MS);
+    this.interval = setInterval(() => { void this.flush().catch(() => {}); }, RETRY_MS);
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.interval);
+    this.changes?.close();
+    void this.vault.then(vault => vault.lock()).catch(() => {});
+    this.entries = [];
+    this.friends.clear();
+    this.proofs.clear();
+    this.queued.clear();
+    this.held.clear();
+    this.dispatchEvent(new Event('change'));
   }
 
   private async refreshFromDisk() {
+    const vault = await this.vault;
+    if(this.closed) return;
     const db = await openStore();
     try {
-      const rows = await new Promise<StoredProof[]>((resolve, reject) => {
+      const rows = await new Promise<DiskProof[]>((resolve, reject) => {
         const request = db.transaction('proofs').objectStore('proofs').index('own').getAll(this.own);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
       for(const row of rows) {
-        const proof = this.proofs.get(row.id) ?? parseFriendshipProof(row.json);
-        if(proof) this.proofs.set(row.id, proof);
-        if(row.queued) this.queued.set(row.id, row);
+        const json = row.sealed ? await vault.decrypt(proofNamespace, row.id, row.sealed) : row.json;
+        if(this.closed) return;
+        const proof = parseFriendshipProof(json);
+        if(!proof || proof.event.id !== row.id || (proof.event.pubkey !== this.own && proof.to !== this.own)) continue;
+        if(!row.sealed) {
+          const sealed = await vault.encrypt(proofNamespace, row.id, json);
+          if(await vault.decrypt(proofNamespace, row.id, sealed) !== json) throw new Error('Friendship migration integrity check failed');
+          await this.writeProof(db, {...row, json: '', sealed}, false, json);
+        }
+        if(this.closed) return;
+        this.proofs.set(row.id, proof);
+        if(row.queued) this.queued.set(row.id, {...row, json});
       }
-      this.updateView();
+      if(!this.closed) this.updateView();
     } finally {
       db.close();
     }
   }
 
   private async put(row: StoredProof, onlyNew = false) {
+    const vault = await this.vault;
+    const sealed = await vault.encrypt(proofNamespace, row.id, row.json);
     const db = await openStore();
     try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction('proofs', 'readwrite');
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-        const store = tx.objectStore('proofs');
-        if(onlyNew) {
-          const existing = store.get([row.own, row.id]);
-          existing.onsuccess = () => { if(!existing.result) store.put(row); };
-        } else {
-          store.put(row);
-        }
-      });
+      await this.writeProof(db, {...row, json: '', sealed}, onlyNew);
     } finally {
       db.close();
     }
+  }
+
+  private writeProof(db: IDBDatabase, row: DiskProof, onlyNew: boolean, migrating?: string) {
+    if(this.closed) return Promise.reject(new Error('Friendship session is closed'));
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('proofs', 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      const store = tx.objectStore('proofs');
+      if(onlyNew || migrating !== undefined) {
+        const read = store.get([row.own, row.id]);
+        read.onsuccess = () => {
+          const previous = read.result as DiskProof | undefined;
+          if(this.closed) { tx.abort(); return; }
+          if(onlyNew ? !previous : previous && !previous.sealed && previous.json === migrating) {
+            store.put({...previous, ...row, lastAttempt: previous?.lastAttempt ?? row.lastAttempt});
+          }
+        };
+      } else {
+        store.put(row);
+      }
+    });
   }
 
   private updateView() {
@@ -205,7 +253,7 @@ class Friendships extends EventTarget {
   }
 
   private schedule(fn: () => Promise<void>) {
-    const result = this.serial.then(fn);
+    const result = this.serial.then(() => { if(!this.closed) return fn(); });
     this.serial = result.catch(() => {});
     return result;
   }
@@ -260,7 +308,7 @@ class Friendships extends EventTarget {
   }
 
   async flush() {
-    if(this.publishing || !this.pool.isConnected()) return;
+    if(this.closed || this.publishing || !this.pool.isConnected()) return;
     const key = this.pool.getPrivateKey();
     if(!key) return;
     this.publishing = true;
@@ -268,6 +316,7 @@ class Friendships extends EventTarget {
       await this.refreshFromDisk();
       const now = Date.now();
       for(const row of this.queued.values()) {
+        if(this.closed) return;
         const proof = this.proofs.get(row.id);
         if(!proof || now / 1000 - proof.event.created_at > WINDOW_SEC ||
           now - (row.lastAttempt ?? 0) < RETRY_MS) continue;
@@ -290,8 +339,10 @@ class Friendships extends EventTarget {
 
 let service: Friendships | undefined;
 export const getFriendships = () => service;
-export function initFriendships(own: string, pool: Transport, nickname?: string) {
-  service = new Friendships(own, pool, (nickname ?? '').slice(0, 80));
+export function initFriendships(own: string, pool: Transport, privateKeyHex: string, nickname?: string) {
+  const secret = Uint8Array.from(privateKeyHex.match(/.{2}/g) ?? [], pair => parseInt(pair, 16));
+  service?.close();
+  service = new Friendships(own, pool, (nickname ?? '').slice(0, 80), secret);
   return service;
 }
 export function isFriendshipControl(tags?: string[][]): boolean {
