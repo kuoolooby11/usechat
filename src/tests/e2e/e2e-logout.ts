@@ -1,7 +1,7 @@
 /** Dev-server smoke for sign-out without deleting local chat history. */
 import assert from 'node:assert/strict';
 import {chromium, expect} from '@playwright/test';
-import {createDisposableIdentity, writeOfflineMessage, assertOfflineMessage} from '../../../scripts/channels/runtime-identity.mjs';
+import {writeOfflineMessage, assertOfflineMessage} from '../../../scripts/channels/runtime-identity.mjs';
 
 const url = process.env.E2E_APP_URL || 'http://localhost:8080';
 
@@ -14,7 +14,9 @@ async function main() {
       route.continue() : route.abort());
     const page = await context.newPage();
     await page.goto(url);
-    await createDisposableIdentity(page);
+    await page.getByRole('button', {name: '创建账号', exact: true}).click();
+    await page.getByLabel('我已妥善备份登录密钥').check();
+    await page.getByRole('button', {name: '进入聊天', exact: true}).click();
     await writeOfflineMessage(page, 'logout-history-fixture', 123);
     await page.locator('.sidebar-tools-button:visible').first().click();
     await page.locator('.btn-menu-item:visible').filter({hasText: 'Settings'}).first().click();
