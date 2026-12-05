@@ -1119,8 +1119,8 @@
     },
     "src/lib/phantomchat/phantomchat-local-media.ts": {
       "stable": "1a9ae625a8b7911c6743f444e9f5029405339127c357dcbabb11a3c508b0b12b",
-      "preview": "2567825ff658051d2511e7f804dea481894437305210adff188dc5e0eb18a47a",
-      "reason": "#480/#481: the IndexedDB opener passes its handle through closeOnVersionChange(), which only sets onversionchange to close the connection (and drop the cached handle). No database name, version, store, key, index or row format change. A Stable tab sharing the origin is unaffected; a Preview connection now yields to a delete/upgrade instead of blocking it."
+      "preview": "6b5591fb9a73e0fcb325a7d665bb7a0dca3402b257951b154a69aecb3f1ccccd",
+      "reason": "Both channels open media v2 and share owner-scoped encrypted chunks and manifests. Unattributed legacy bytes remain preserved, and old v1 writers are fenced."
     },
     "src/lib/phantomchat/phantomchat-push-storage.ts": {
       "stable": "d1c50449be9a51b5eadbba3597ea3a7a48021accc5d190562bf17b49e8b94014",
@@ -1319,8 +1319,8 @@
     },
     "src/lib/phantomchat/friendship.ts": {
       "stable": "absent",
-      "preview": "22da9bec23844cded21a2224000d2776961e8b4129539345a1822de3fdacaff0",
-      "reason": "Both channels upgrade friendship proofs to IndexedDB v2 before using the shared encrypted format. Legacy v1 readers and writers must update."
+      "preview": "1781cbd85fab59009bf21b9b4ba303b7455b4b6653b6bed156d6654ef2820519",
+      "reason": "Both channels open friendship v2 and share the encrypted proof format. Reuses the authenticated local vault session for outgoing media."
     },
     "src/lib/phantomchat/local-data-vault.ts": {
       "stable": "absent",
@@ -1340,7 +1340,12 @@
     "src/lib/phantomchat/local-data-attachment.ts": {
       "stable": "absent",
       "preview": "003f6480c01c1ad8139bf4a75d04ab084cfc4956969756b8aaf55ffafa650641",
-      "reason": "Adds binary vault operations and an unconnected encrypted attachment chunk codec. Existing record envelope formats and attachment cache behavior stay compatible."
+      "reason": "Streams authenticated chunks to and from the encrypted outgoing media cache in both channels."
+    },
+    "src/lib/phantomchat/local-data-session.ts": {
+      "stable": "absent",
+      "preview": "3305218df3ac640ecc16b83662c96a663ba16a16cda1e43ca342eb6b1fdc2894",
+      "reason": "Owns the unlocked local vault lifecycle and drops its handle on lock and navigation."
     }
   }
 }
