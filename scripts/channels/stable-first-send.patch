@@ -1,0 +1,412 @@
+diff --git a/src/lib/phantomchat/chat-api.ts b/src/lib/phantomchat/chat-api.ts
+index cbb4863..e90ba91 100644
+--- a/src/lib/phantomchat/chat-api.ts
++++ b/src/lib/phantomchat/chat-api.ts
+@@ -310,6 +310,7 @@ export class ChatAPI {
+         void this.handleQueueFlushed(info);
+       });
+     }
++    this.offlineQueue?.setBeforePublish?.((appMessageId, rumorId) => this.prepareOutgoingRumor(appMessageId, rumorId));
+
+     // Wire receipt handler from relay pool to delivery tracker
+     if(typeof this.relayPool.setOnReceipt === 'function') {
+@@ -928,10 +929,8 @@ export class ChatAPI {
+     // multi-second publish/Blossom-upload window made getHistory re-read the
+     // store, find nothing, and the optimistic bubble vanished until the
+     // self-echo or the late save landed — the "message disappears on chat
+-    // switch, reappears a few seconds later" bug. We re-key messageId ->
+-    // rumorId after publish (below), exactly like the offline-queue flush
+-    // (handleQueueFlushed), so the end state is identical to before: the row is
+-    // keyed by the rumor id that reactions / deletions / receipts reference.
++    // switch, reappears a few seconds later" bug. Once the wrap supplies the
++    // rumor id, promote the local row before the self copy can reach a relay.
+     let storedRow: StoredMessage | undefined;
+     try {
+       const store = getMessageStore();
+@@ -999,11 +998,17 @@ export class ChatAPI {
+
+     // The sender row MUST end up keyed by the canonical rumor id so kind-7
+     // reactions / kind-5 deletions carry a 64-hex `e` tag accepted by NIP-01
+-    // relays, and so the receiver's store (which also keys by rumor id)
+-    // resolves references bilaterally. See Bug #3 (FIND-4e18d35d) — the prior
+-    // `eventId = messageId` key caused strfry to reject e-tags with
+-    // `unexpected size for fixed-size tag: e`. We publish, capture the rumor id,
+-    // then re-key the pre-saved row below.
++    // relays, and so the receiver's store resolves references bilaterally.
++    // The relay can return the self copy before publish settles. By then the
++    // same-device receive path must find the original row by rumor id and keep
++    // the mid the optimistic bubble already uses. Siblings have no such row.
++    const prepareLocalRumor = async(rumorId: string) => {
++      await this.prepareOutgoingRumor(messageId, rumorId);
++      if(storedRow && storedRow.eventId !== rumorId) {
++        storedRow = {...storedRow, eventId: rumorId};
++      }
++    };
++
+     let publishedRumorId: string | undefined;
+     let publishSucceeded = false;
+     // Delivery-tracking key. Starts as the app message id; for NIP-17 plain-text
+@@ -1040,21 +1045,24 @@ export class ChatAPI {
+     // nothing) for every peer without a live channel, so offline peers take the
+     // relay path below exactly as before.
+     let directAcked = false;
+-    let directRumor: {rumor: NonNullable<PublishResult['rumor']>; rumorId: string} | undefined;
+-    const direct = await this.sendDirectFirst(peerOwnId, wirePayload, messageId, opts?.replyTo, opts?.onPublishedRumorId);
++    let builtRumor: {rumor: NonNullable<PublishResult['rumor']>; rumorId: string} | undefined;
++    const direct = await this.sendDirectFirst(
++      peerOwnId, wirePayload, messageId, opts?.replyTo, prepareLocalRumor, opts?.onPublishedRumorId
++    );
+
+     if(direct) {
+       publishedRumorId = direct.rumorId;
+       trackId = direct.rumorId;
+       publishSucceeded = direct.relayHandedOff;
+       directAcked = direct.acked;
+-      directRumor = {rumor: direct.rumor, rumorId: direct.rumorId};
++      builtRumor = {rumor: direct.rumor, rumorId: direct.rumorId};
+     } else if(this.relayPool.isConnected()) {
+       try {
+-        const result: PublishResult = await this.relayPool.publish(peerOwnId!, wirePayload, opts?.replyTo);
++        const result = await this.relayPool.publish(peerOwnId!, wirePayload, opts?.replyTo, prepareLocalRumor);
+         publishedRumorId = result.rumorId;
+         if(publishedRumorId) {
+           opts?.onPublishedRumorId?.(publishedRumorId);
++          if(result.rumor) builtRumor = {rumor: result.rumor, rumorId: publishedRumorId};
+         }
+
+         // Additive P2P fast-path (issue #61, phase 1). Fire-and-forget: when the
+@@ -1134,25 +1142,19 @@ export class ChatAPI {
+       this.log('[ChatAPI] relay pool not connected, queueing message');
+     }
+
+-    // Re-key the pre-saved row messageId -> rumorId now that publish captured
+-    // the canonical rumor id, and transition deliveryState to 'sent'. This
+-    // mirrors the offline-queue flush (handleQueueFlushed) and leaves the store
+-    // in the exact end state the old save-after-publish path produced — a row
+-    // keyed by the rumor id — but without the disappear window, because the row
+-    // already existed (keyed by messageId) throughout the publish. The self
+-    // gift-wrap echo arrives only AFTER publish resolves, by which point the
+-    // re-key below has already run in this synchronous continuation, so the
+-    // echo's rumorId save merges into this row rather than inserting a dup.
++    // Legacy relay adapters can return the rumor id without calling the
++    // pre-publish hook. Promote their rows here, then settle the send.
+     if(storedRow) {
+       try {
+-        const store = getMessageStore();
+         if(publishedRumorId && publishedRumorId !== storedRow.eventId) {
+-          await store.reKeyEventId(storedRow.eventId, publishedRumorId);
+-          storedRow = {...storedRow, eventId: publishedRumorId, appMessageId: messageId};
++          await prepareLocalRumor(publishedRumorId);
+         }
+         if((publishSucceeded || directAcked) && storedRow.deliveryState === 'sending') {
+-          storedRow = {...storedRow, deliveryState: 'sent'};
+-          await store.saveMessage(storedRow);
++          const state = this.deliveryTracker?.getState(storedRow.eventId)?.state;
++          await getMessageStore().saveMessage({
++            ...storedRow,
++            deliveryState: state === 'read' || state === 'delivered' ? state : 'sent'
++          });
+         }
+       } catch(err) {
+         this.log.warn('[ChatAPI] failed to finalize message store row:', err);
+@@ -1167,7 +1169,7 @@ export class ChatAPI {
+       if(this.deliveryTracker) {
+         this.deliveryTracker.markSent(trackId);
+       }
+-    } else if(directAcked && directRumor && peerOwnId) {
++    } else if(directAcked && builtRumor && peerOwnId) {
+       // The peer already has it over P2P; relays were unreachable. Queue the SAME
+       // rumor as a store-and-forward backstop for the peer's other devices and
+       // our own history. No appMessageId: the row and tracker already sit on the
+@@ -1175,7 +1177,7 @@ export class ChatAPI {
+       const msg = this.history.find((m) => m.id === messageId);
+       if(msg) msg.status = 'delivered';
+       if(this.offlineQueue) {
+-        this.offlineQueue.queue(peerOwnId, wirePayload, undefined, directRumor)
++        this.offlineQueue.queue(peerOwnId, wirePayload, undefined, builtRumor)
+         .catch((e) => this.log.warn('[ChatAPI] relay backstop queue failed:', e?.message));
+       }
+     } else {
+@@ -1184,9 +1186,9 @@ export class ChatAPI {
+       // for files) for later redelivery, so the flushed rumor parses on the
+       // receiver exactly like a live send. The stored row (if any) has
+       // deliveryState='sending' and will transition when the queue flushes.
+-      // A direct attempt that went unacknowledged hands its rumor over, so a
+-      // copy that did land silently dedups against the relay one.
+-      await this.queueMessage(messageId, wirePayload, directRumor);
++      // Retry the same rumor after a failed hand-off so any copy that did
++      // reach the relay still deduplicates.
++      await this.queueMessage(messageId, wirePayload, builtRumor);
+     }
+
+     return messageId;
+@@ -1469,6 +1471,7 @@ export class ChatAPI {
+     wirePayload: string,
+     messageId: string,
+     replyTo: {eventId: string; relayUrl?: string} | undefined,
++    prepareLocalRumor: (rumorId: string) => Promise<void>,
+     onPublishedRumorId: ((rumorId: string) => void) | undefined
+   ): Promise<null | {rumorId: string; rumor: NonNullable<PublishResult['rumor']>; relayHandedOff: boolean; acked: boolean}> {
+     const selector = this.transportSelector;
+@@ -1480,6 +1483,7 @@ export class ChatAPI {
+     let built: Awaited<ReturnType<NostrRelayPool['wrapForSend']>>;
+     try {
+       built = await pool.wrapForSend(peer, wirePayload, replyTo);
++      await prepareLocalRumor(built.rumorId);
+     } catch(err: any) {
+       this.log.warn('[ChatAPI] direct-first wrap failed, using relay path:', err?.message);
+       return null;
+@@ -1489,7 +1493,6 @@ export class ChatAPI {
+
+     // Arm receipt matching on the rumor id BEFORE anything can acknowledge it.
+     if(this.deliveryTracker) {
+-      this.deliveryTracker.rekey(messageId, rumorId);
+       this.deliveryTracker.registerOutgoing(rumorId, () => {
+         this.relayPool.rewrapAndPublish(peer, rumor);
+       });
+@@ -1562,6 +1565,11 @@ export class ChatAPI {
+     }
+   }
+
++  private async prepareOutgoingRumor(appMessageId: string, rumorId: string): Promise<void> {
++    await getMessageStore().reKeyEventId(appMessageId, rumorId);
++    this.deliveryTracker?.rekey(appMessageId, rumorId);
++  }
++
+   /**
+    * Migrate an offline-queued send onto its canonical rumor id once the queue
+    * flushes it to a relay. The local row was written under the app message id
+diff --git a/src/lib/phantomchat/message-store.ts b/src/lib/phantomchat/message-store.ts
+index 540bebd..15b2202 100644
+--- a/src/lib/phantomchat/message-store.ts
++++ b/src/lib/phantomchat/message-store.ts
+@@ -1019,25 +1019,28 @@ export class MessageStore {
+       const tx = db.transaction(STORE_NAME, 'readwrite');
+       const store = tx.objectStore(STORE_NAME);
+       const index = store.index('eventId');
++      let rekeyed = false;
++      tx.oncomplete = () => resolve(rekeyed);
++      tx.onabort = () => reject(tx.error);
+       const keyReq = index.getKey(oldEventId);
+       keyReq.onerror = () => reject(keyReq.error);
+       keyReq.onsuccess = () => {
+         const primaryKey = keyReq.result;
+-        if(primaryKey === undefined) {resolve(false); return;}
++        if(primaryKey === undefined) return;
+         // Bail if a row already exists under the new key (avoid a duplicate).
+         const existsReq = index.getKey(newEventId);
+         existsReq.onerror = () => reject(existsReq.error);
+         existsReq.onsuccess = () => {
+-          if(existsReq.result !== undefined) {resolve(false); return;}
++          if(existsReq.result !== undefined) return;
+           const readReq = store.get(primaryKey);
+           readReq.onerror = () => reject(readReq.error);
+           readReq.onsuccess = () => {
+             const row = readReq.result as StoredMessage | undefined;
+-            if(!row) {resolve(false); return;}
++            if(!row) return;
+             const next: StoredMessage = {...row, eventId: newEventId, appMessageId: row.appMessageId ?? oldEventId};
+             const putReq = store.put(next, primaryKey);
+             putReq.onerror = () => reject(putReq.error);
+-            putReq.onsuccess = () => resolve(true);
++            putReq.onsuccess = () => { rekeyed = true; };
+           };
+         };
+       };
+diff --git a/src/lib/phantomchat/nostr-relay-pool.ts b/src/lib/phantomchat/nostr-relay-pool.ts
+index 5ced416..fe1e07a 100644
+--- a/src/lib/phantomchat/nostr-relay-pool.ts
++++ b/src/lib/phantomchat/nostr-relay-pool.ts
+@@ -1252,7 +1252,8 @@ export class NostrRelayPool {
+   async publish(
+     recipientPubkey: string,
+     plaintext: string,
+-    replyTo?: {eventId: string; relayUrl?: string}
++    replyTo?: {eventId: string; relayUrl?: string},
++    beforePublish?: (rumorId: string) => Promise<void>
+   ): Promise<PublishResult> {
+     const successes: string[] = [];
+     const failures: {url: string; error: string}[] = [];
+@@ -1295,6 +1296,7 @@ export class NostrRelayPool {
+       wraps = wrapped.wraps;
+       rumorId = wrapped.rumorId;
+       rumor = wrapped.rumor;
++      await beforePublish?.(rumorId);
+     } catch(err) {
+       return {
+         successes: [],
+diff --git a/src/lib/phantomchat/offline-queue.ts b/src/lib/phantomchat/offline-queue.ts
+index bd27158..9809d68 100644
+--- a/src/lib/phantomchat/offline-queue.ts
++++ b/src/lib/phantomchat/offline-queue.ts
+@@ -249,6 +249,11 @@ export class OfflineQueue {
+
+   /** Called for each queued message that successfully flushes to a relay. */
+   private _onFlushed: ((info: FlushedMessage) => void) | null = null;
++  private beforePublish?: (appMessageId: string, rumorId: string) => Promise<void>;
++
++  setBeforePublish(cb: (appMessageId: string, rumorId: string) => Promise<void>): void {
++    this.beforePublish = cb;
++  }
+
+   /**
+    * Register a handler invoked once per queued message that flushes
+@@ -333,9 +338,12 @@ export class OfflineQueue {
+       prebuilt ? {rumor: prebuilt.rumor, rumorId: prebuilt.rumorId} : undefined;
+     try {
+       if(this.relayPool.isConnected()) {
++        if(prebuilt && appMessageId) {
++          await this.beforePublish?.(appMessageId, prebuilt.rumorId);
++        }
+         const result = prebuilt ?
+           await this.relayPool.rewrapAndPublish(recipientPubkey, prebuilt.rumor, {includeSelf: true}) :
+-          await this.relayPool.publish(recipientPubkey, payload);
++          await this.publishPayload(recipientPubkey, payload, appMessageId);
+         if(result.successes.length > 0) {
+           selfCopyPending = false;
+           relayEventId = result.successes[0];
+@@ -407,10 +415,19 @@ export class OfflineQueue {
+    * copy only while one is still owed (see QueuedMessage.selfCopyPending); a
+    * plain retry stays recipient-only, as before.
+    */
+-  private rewrapQueued(msg: QueuedMessage, rumor: UnsignedEvent): Promise<PublishResult> {
+-    return msg.selfCopyPending ?
+-      this.relayPool.rewrapAndPublish(msg.to, rumor, {includeSelf: true}) :
+-      this.relayPool.rewrapAndPublish(msg.to, rumor);
++  private async rewrapQueued(msg: QueuedMessage, rumor: UnsignedEvent): Promise<PublishResult> {
++    if(!msg.selfCopyPending) return this.relayPool.rewrapAndPublish(msg.to, rumor);
++    if(msg.appMessageId && msg.rumorId) {
++      await this.beforePublish?.(msg.appMessageId, msg.rumorId);
++    }
++    return this.relayPool.rewrapAndPublish(msg.to, rumor, {includeSelf: true});
++  }
++
++  private publishPayload(to: string, payload: string, appMessageId?: string): Promise<PublishResult> {
++    const prepare = this.beforePublish;
++    return appMessageId && prepare ?
++      this.relayPool.publish(to, payload, undefined, (rumorId) => prepare(appMessageId, rumorId)) :
++      this.relayPool.publish(to, payload);
+   }
+
+   private async doFlush(recipientPubkey: string): Promise<number> {
+@@ -454,7 +471,7 @@ export class OfflineQueue {
+           }
+         } else {
+           // First wrap attempt: mint the rumor from plaintext
+-          const result = await this.relayPool.publish(msg.to, msg.payload);
++          const result = await this.publishPayload(msg.to, msg.payload, msg.appMessageId);
+           successes = result.successes;
+           rumorId = result.rumorId;
+           rumor = result.rumor;
+@@ -600,7 +617,7 @@ export class OfflineQueue {
+                 return true;
+               }
+             } else {
+-              const result = await this.relayPool.publish(msg.to, msg.payload);
++              const result = await this.publishPayload(msg.to, msg.payload, msg.appMessageId);
+               if(result.successes.length > 0) {
+                 if(result.rumor) {
+                   msg.rumor = result.rumor;
+diff --git a/src/components/chat/bubbles.ts b/src/components/chat/bubbles.ts
+index 1a06653..0949eed 100644
+--- a/src/components/chat/bubbles.ts
++++ b/src/components/chat/bubbles.ts
+@@ -226,6 +226,7 @@ import tsNow from '@helpers/tsNow';
+ import wrapMessageForReply from '@components/wrappers/messageForReply';
+ import canSeeMessageMedia from '@lib/appManagers/utils/messages/canSeeMessageMedia';
+ import {cancelRecoveryWatchdog, startRecoveryWatchdog} from '@lib/phantomchat/phantomchat-message-handler';
++import {isPaintedTempSend, resolveSentTempBubble} from '@lib/phantomchat/optimistic-send-bubble';
+
+ // TODO: fix new message won't be rendered if an old one is rendering in the moment
+
+@@ -785,6 +786,15 @@ export default class ChatBubbles {
+       const fullMid = makeFullMid(message);
+
+       let _bubble = this.getBubble(fullTempMid);
++      // [PhantomChat.chat] The real mid may already have its own bubble (VMT /
++      // GroupAPI painted it optimistically while a history load drew the temp
++      // copy). Renaming the temp bubble onto it would leave two bubbles under one
++      // mid, so drop the temp copy and keep the painted one.
++      if(resolveSentTempBubble(_bubble, fullTempMid === fullMid ? undefined : this.getBubble(fullMid)) === 'drop-temp') {
++        this.deleteMessagesByIds([fullTempMid], false);
++        _bubble = undefined;
++      }
++
+       if(_bubble) {
+         const bubble = _bubble;
+         delete this.bubbles[fullTempMid];
+@@ -9090,6 +9100,9 @@ export default class ChatBubbles {
+     const cb = (message: Message.message | Message.messageService | AdminLog) => {
+       if(!message) {
+         return;
++      } else if(isPaintedTempSend(message as Message.message)) {
++        // [PhantomChat.chat] Already painted under its real mid by VMT/GroupAPI.
++        return;
+       } else if(isMessage(message) && message.pFlags.local) {
+         return this.processLocalMessageRender(message);
+       } else {
+diff --git a/src/lib/phantomchat/optimistic-send-bubble.ts b/src/lib/phantomchat/optimistic-send-bubble.ts
+new file mode 100644
+index 0000000..a8b8b62
+--- /dev/null
++++ b/src/lib/phantomchat/optimistic-send-bubble.ts
+@@ -0,0 +1,59 @@
++/**
++ * Guards for the optimistic own-message bubble on PhantomChat peers.
++ *
++ * For a 1:1 P2P or group text send, the Virtual MTProto Server (or GroupAPI)
++ * paints the user's bubble straight away under the REAL mid, and the Worker
++ * deliberately skips its own temp-mid `history_append` so the bubble is not
++ * drawn twice. The Worker still unshifts the temp mid into the peer's history
++ * slice, though, so any history load that runs while the send is in flight can
++ * pull the temp message back out and draw it as a second bubble. On a brand-new
++ * contact the empty chat keeps re-running that load until its first message
++ * lands, so the very first send is the one that shows a duplicate. When the
++ * send then settles, `message_sent` renamed that temp bubble onto the real mid,
++ * which already had a bubble: two bubbles under one mid, only one of them
++ * tracked (and so the only one that gets its read tick).
++ */
++import {isGroupPeer} from './group-types';
++
++const P2P_PEER_MIN = 1e15;
++
++type MessageLike = {
++  _?: string;
++  peerId?: number | string;
++  media?: {_?: string};
++  /** Set by tweb on a send that failed (see bubbles.ts `message.error`). */
++  error?: unknown;
++  pFlags?: {is_outgoing?: boolean | true};
++};
++
++function isPhantomChatPeer(peerId: number): boolean {
++  return peerId >= P2P_PEER_MIN || isGroupPeer(peerId);
++}
++
++/**
++ * True for the Worker's temp copy of an in-flight TEXT send to a PhantomChat
++ * peer: the bubble for it is already painted under the real mid, so a history
++ * render must skip it. Media sends are left alone (their upload bubble is keyed
++ * by the temp mid on purpose), and so are FAILED sends: their temp copy is the
++ * only bubble that carries the error state and the retry, so hiding it would
++ * make a failed message vanish.
++ */
++export function isPaintedTempSend(message: MessageLike | undefined): boolean {
++  if(!message || message._ !== 'message') return false;
++  if(!message.pFlags?.is_outgoing) return false;
++  if(message.error) return false;
++  const media = message.media;
++  if(media && media._ !== 'messageMediaEmpty') return false;
++  return isPhantomChatPeer(Number(message.peerId));
++}
++
++/**
++ * What `message_sent` should do with the temp bubble once the real mid is
++ * known: rename it (the normal tweb path), drop it because the real mid already
++ * has its own bubble, or nothing when no temp bubble was drawn.
++ */
++export function resolveSentTempBubble<T>(tempBubble: T | undefined, realBubble: T | undefined): 'rename' | 'drop-temp' | 'none' {
++  if(!tempBubble) return 'none';
++  if(realBubble && realBubble !== tempBubble) return 'drop-temp';
++  return 'rename';
++}

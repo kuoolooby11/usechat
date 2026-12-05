@@ -1,4 +1,4 @@
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
 import {
   getSymmetricKey,
   encryptV2,
@@ -8,6 +8,7 @@ import {
   rewrapV2,
   rewrapV2WithSelf,
   rewrapNip17Message,
+  wrapNip17Message,
   unwrapNip17Message,
   wrapEditV2,
   wrapReceiptV2,
@@ -26,6 +27,18 @@ describe('PhantomChat Protocol v2 (AES-256-GCM)', () => {
     const pkB = getPublicKey(skB);
     return {skA, pkA, skB, pkB};
   }
+
+  it('assigns separate IDs to deliberate sends with equal content and clock time', async() => {
+    const {skA, pkB} = freshKeys();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1700000000123);
+    try {
+      const [first, second] = await Promise.all([wrapV2(skA, pkB, 'same'), wrapV2(skA, pkB, 'same')]);
+      expect(first.rumorId).not.toBe(second.rumorId);
+      expect(wrapNip17Message(skA, pkB, 'same').rumorId).not.toBe(wrapNip17Message(skA, pkB, 'same').rumorId);
+    } finally {
+      now.mockRestore();
+    }
+  });
 
   describe('getSymmetricKey', () => {
     it('derives same key for both parties', async() => {
