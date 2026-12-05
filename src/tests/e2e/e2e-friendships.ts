@@ -123,6 +123,28 @@ async function main() {
       await expect(pending).toContainText(alice.npub);
       await expect(pending).toContainText('Alice');
       await expect(pending.getByRole('button', {name: '拒绝'})).toBeInViewport();
+      if(process.env.FRIENDSHIP_EXPECT_ENCRYPTED) {
+        for(const page of [alice.page, bob.page]) {
+          const proofs = await page.evaluate(async() => {
+            const db = await new Promise<IDBDatabase>((resolve, reject) => {
+              const request = indexedDB.open('usechat-friendships');
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+            try {
+              return await new Promise<{count: number; sealed: boolean}>((resolve, reject) => {
+                const read = db.transaction('proofs').objectStore('proofs').getAll();
+                read.onerror = () => reject(read.error);
+                read.onsuccess = () => resolve({count: read.result.length, sealed: read.result.every(row =>
+                  row.json === '' && row.sealed?.iv?.length === 12 && row.sealed?.ciphertext?.byteLength > 16)});
+              });
+            } finally {
+              db.close();
+            }
+          });
+          assert.ok(proofs.count > 0 && proofs.sealed, 'friendship proof bodies must be encrypted in IndexedDB');
+        }
+      }
       await capture(bob.page, 'received-mobile');
       await pending.getByRole('button', {name: '同意'}).click();
       await expect(reopened.getByRole('button', {name: 'Alice', exact: true})).toBeVisible();

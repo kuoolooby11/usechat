@@ -238,7 +238,7 @@ export async function mountPhantomChatOnboarding(container: HTMLElement): Promis
         import('@lib/phantomchat/friendship'),
         import('@components/phantomchat/friendship-ui')
       ]);
-      const friendships = friendshipPool && initFriendships(identity.publicKey, friendshipPool, record.displayName);
+      const friendships = friendshipPool && initFriendships(identity.publicKey, friendshipPool, identity.privateKey, record.displayName);
       const chatAPI = new ChatAPI(identity.publicKey, identity.privateKey);
       window.__phantomchatChatAPI = chatAPI;
       server.setChatAPI(chatAPI);

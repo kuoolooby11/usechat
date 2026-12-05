@@ -89,6 +89,8 @@ try {
         'src/lib/phantomchat/key-storage.ts',
         'src/lib/phantomchat/idb-close-on-versionchange.ts',
         'src/lib/phantomchat/friendship.ts',
+        'src/lib/phantomchat/local-data-vault.ts',
+        'src/lib/phantomchat/local-data-keys.ts',
         'src/lib/phantomchat/contact-prefs.ts',
         'src/lib/phantomchat/sender-gate.ts',
         'src/components/phantomchat/friendship-ui.ts',
