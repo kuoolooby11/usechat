@@ -1321,6 +1321,11 @@
       "stable": "absent",
       "preview": "924e2536e8aef165027743d56fbce98e7d382038722947548e4ed24078b492d7",
       "reason": "Adds a separate owner-scoped IndexedDB for signed proofs. No migration or modification of existing contacts, credentials or history database schemas. Older clients can ignore the tagged controls."
+    },
+    "src/lib/phantomchat/local-data-vault.ts": {
+      "stable": "absent",
+      "preview": "06f7923e762ff015477453a7e04f96058b5abf7e7de118da869a105c12afd401",
+      "reason": "Adds an unreferenced Web Crypto primitive. Stable and Preview keep existing readers, writers and persistent state formats until integration."
     }
   }
 }
