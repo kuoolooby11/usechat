@@ -106,7 +106,7 @@ async function main() {
       const api = window.__phantomchatChatAPI!;
       await api.connect(peer);
       await api.sendText('Retain this history', {messageId: id, mid: 1100, twebPeerId: 1000000000000001});
-    }, {id: historyId, peer: getPublicKey(hexToBytes('13'.repeat(32)))});
+    }, {id: historyId, peer: ownPubkey});
 
     page = await restart('/?channel=stable');
     await expectChat(page);

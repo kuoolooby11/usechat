@@ -185,6 +185,7 @@ class Friendships extends EventTarget {
   }
 
   async canMessage(peer: string): Promise<boolean> {
+    if(peer === this.own) return true;
     await this.serial;
     if(await getMessageRequestStore().isBlocked(peer) || await getDeletedPeer(peer)) return false;
     if(this.friends.has(peer)) return true;

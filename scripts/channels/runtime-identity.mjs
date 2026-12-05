@@ -41,9 +41,9 @@ export async function writeOfflineMessage(page, id, mid) {
   await page.waitForFunction(() => !!window.__phantomchatChatAPI);
   await page.evaluate(({id, mid}) => {
     const api = window.__phantomchatChatAPI;
-    // Published NIP-06 test-vector public key, never a real contact. All network
-    // traffic is blocked by the surrounding harness; test durable sends only.
-    void api.connect('17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917').catch(() => {});
+    // Send the fixture to this disposable identity so it needs no other account
+    // or approved friendship. The harness blocks network traffic.
+    void api.connect(window.__phantomchatOwnPubkey).catch(() => {});
     void api.sendText(id, {messageId: id, mid, twebPeerId: 1000000000000001}).catch(() => {});
   }, {id, mid});
   await assertOfflineMessage(page, id, mid);
