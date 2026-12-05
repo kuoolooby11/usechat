@@ -14,20 +14,14 @@ import Button from '@components/button';
 import {toast} from '@components/toast';
 import usePhantomChatIdentity from '@stores/phantomchatIdentity';
 import rootScope from '@lib/rootScope';
-import {
-  deriveKeyFromPin,
-  deriveKeyFromPassphrase,
-  encryptKeys,
-  decryptKeys,
-  loadEncryptedIdentity,
-  saveEncryptedIdentity,
-  generateBrowserScopedKey,
-  saveBrowserKey,
-  loadBrowserKey
-} from '@lib/phantomchat/key-storage';
-import type {EncryptedIdentityRecord} from '@lib/phantomchat/key-storage';
+import {loadEncryptedIdentity, type EncryptedIdentityRecord} from '@lib/phantomchat/key-storage';
+import {changeIdentityProtection, recoverIdentity, unlockIdentity} from '@lib/phantomchat/identity-protection';
+
+type Protection = EncryptedIdentityRecord['protectionType'];
 
 export default class AppPhantomChatSecurityTab extends SliderSuperTab {
+  private busy = false;
+
   public init() {
     this.container.classList.add('phantomchat-security-settings');
     this.setTitle('Key Protection' as any);
@@ -37,7 +31,7 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
     // Section 1: Key Protection
     const protectionSection = new SettingSection({
       name: 'Key Protection' as any,
-      caption: 'Choose how to protect your private keys' as any
+      caption: 'A PIN limits casual access. Use a strong passphrase to better protect against offline guessing.' as any
     });
 
     const currentType = identity.protectionType();
@@ -45,12 +39,18 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
     // Protection type options
     const options: Array<{label: string; value: 'none' | 'pin' | 'passphrase'}> = [
       {label: 'None (browser-scoped)', value: 'none'},
-      {label: 'PIN (4-6 digits)', value: 'pin'},
+      {label: 'PIN (6 digits)', value: 'pin'},
       {label: 'Passphrase', value: 'passphrase'}
     ];
 
     const radioGroup = document.createElement('div');
     radioGroup.classList.add('protection-radio-group');
+
+    const fields = new Map<Protection, Row['checkboxField']>();
+    const refresh = () => {
+      for(const [type, field] of fields) field.input.checked = type === identity.protectionType();
+    };
+    this.listenerSetter.add(rootScope)('phantomchat_identity_updated', refresh);
 
     for(const option of options) {
       const row = new Row({
@@ -63,8 +63,9 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
         }
       });
 
+      fields.set(option.value, row.checkboxField);
       attachClickEvent(row.container, () => {
-        this.handleProtectionChange(option.value, currentType);
+        void this.handleProtectionChange(option.value).finally(refresh);
       }, {listenerSetter: this.listenerSetter});
 
       radioGroup.append(row.container);
@@ -79,7 +80,7 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
 
     const forgotRow = new Row({
       title: 'Forgot PIN/Passphrase?',
-      subtitle: 'Recover access using your seed phrase',
+      subtitle: 'Recover access using your recovery phrase or private key',
       clickable: true
     });
 
@@ -99,133 +100,52 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
    * Handle changing protection type.
    * Requires decrypting current keys, then re-encrypting with new protection.
    */
-  private async handleProtectionChange(newType: 'none' | 'pin' | 'passphrase', currentType: string): Promise<void> {
-    if(newType === currentType) return;
-
+  private async handleProtectionChange(newType: Protection): Promise<void> {
+    if(this.busy) return;
+    this.busy = true;
     try {
       const record = await loadEncryptedIdentity();
-      if(!record) {
-        toast('No identity found');
+      if(!record || newType === record.protectionType) return;
+      const currentSecret = record.protectionType === 'none' ? undefined :
+        await this.promptForSecret(record.protectionType);
+      if(currentSecret === null) return;
+      let unlocked;
+      try {
+        unlocked = await unlockIdentity(record, currentSecret);
+      } catch{
+        toast(record.protectionType === 'none' ? 'Could not unlock with the browser key' :
+          record.protectionType === 'pin' ? 'Incorrect PIN' : 'Incorrect passphrase');
         return;
       }
-
-      // Step 1: Decrypt current keys
-      let decryptedData: {seed: string; nsec: string};
-
-      if(record.protectionType === 'none') {
-        const browserKey = await loadBrowserKey();
-        if(!browserKey) {
-          toast('Browser key not found');
-          return;
-        }
-        decryptedData = await decryptKeys(record.iv, record.encryptedKeys, browserKey);
-      } else {
-        // Prompt for current PIN/passphrase
-        const currentSecret = await this.promptForSecret(record.protectionType);
-        if(!currentSecret) return;
-
-        const currentKey = record.protectionType === 'pin' ?
-          await deriveKeyFromPin(currentSecret, record.salt!) :
-          await deriveKeyFromPassphrase(currentSecret, record.salt!);
-
-        try {
-          decryptedData = await decryptKeys(record.iv, record.encryptedKeys, currentKey);
-        } catch{
-          toast('Incorrect ' + (record.protectionType === 'pin' ? 'PIN' : 'passphrase'));
-          return;
-        }
-      }
-
-      // Step 2: Re-encrypt with new protection
-      let newKey: CryptoKey;
-      let newSalt: Uint8Array | undefined;
-
-      if(newType === 'none') {
-        newKey = await generateBrowserScopedKey();
-        await saveBrowserKey(newKey);
-      } else if(newType === 'pin') {
-        const pin = await this.promptForNewPin();
-        if(!pin) return;
-        newSalt = crypto.getRandomValues(new Uint8Array(16));
-        newKey = await deriveKeyFromPin(pin, newSalt);
-      } else {
-        const passphrase = await this.promptForNewPassphrase();
-        if(!passphrase) return;
-        newSalt = crypto.getRandomValues(new Uint8Array(16));
-        newKey = await deriveKeyFromPassphrase(passphrase, newSalt);
-      }
-
-      const encrypted = await encryptKeys(decryptedData, newKey);
-
-      // Step 3: Save updated record
-      const updatedRecord: EncryptedIdentityRecord = {
-        ...record,
-        protectionType: newType,
-        salt: newSalt,
-        iv: encrypted.iv,
-        encryptedKeys: encrypted.ciphertext
-      };
-
-      await saveEncryptedIdentity(updatedRecord);
-      rootScope.dispatchEvent('phantomchat_identity_updated', {protectionType: newType} as any);
-      toast('Protection updated to: ' + newType);
-    } catch(err) {
-      toast('Failed to change protection: ' + (err instanceof Error ? err.message : String(err)));
+      const secret = newType === 'pin' ? await this.promptForNewPin() :
+        newType === 'passphrase' ? await this.promptForNewPassphrase() : undefined;
+      if(secret === null) return;
+      await changeIdentityProtection(record, unlocked, newType, secret);
+      rootScope.dispatchEvent('phantomchat_identity_updated', {protectionType: newType});
+      toast('Key protection updated');
+    } catch{
+      toast('Could not save key protection. Try again.');
+    } finally {
+      this.busy = false;
     }
   }
 
-  /**
-   * Handle forgot PIN/passphrase recovery flow.
-   * Opens seed phrase import; on valid seed, verify npub matches and reset protection.
-   */
   private async handleForgotPin(): Promise<void> {
-    const seedInput = await this.promptForSeedPhrase();
-    if(!seedInput) return;
-
+    if(this.busy) return;
+    this.busy = true;
     try {
       const record = await loadEncryptedIdentity();
-      if(!record) {
-        toast('No identity found');
-        return;
-      }
-
-      // Derive keypair from seed to verify npub match
-      const {privateKeyFromSeedWords} = await import('nostr-tools/nip06');
-      const {getPublicKey} = await import('nostr-tools/pure');
-      const {npubEncode} = await import('nostr-tools/nip19');
-
-      const privateKey = privateKeyFromSeedWords(seedInput);
-      const pubkeyHex = getPublicKey(privateKey);
-      const derivedNpub = npubEncode(pubkeyHex);
-
-      if(derivedNpub !== record.npub) {
-        toast('Seed phrase does not match current identity');
-        return;
-      }
-
-      // Seed matches: re-encrypt with browser-scoped key (reset to 'none')
-      const {nsecEncode} = await import('nostr-tools/nip19');
-      const nsec = nsecEncode(privateKey);
-
-      const browserKey = await generateBrowserScopedKey();
-      await saveBrowserKey(browserKey);
-
-      const encrypted = await encryptKeys({seed: seedInput, nsec}, browserKey);
-
-      const updatedRecord: EncryptedIdentityRecord = {
-        ...record,
-        protectionType: 'none',
-        salt: undefined,
-        iv: encrypted.iv,
-        encryptedKeys: encrypted.ciphertext
-      };
-
-      await saveEncryptedIdentity(updatedRecord);
-      rootScope.dispatchEvent('phantomchat_identity_updated', {protectionType: 'none'} as any);
-      rootScope.dispatchEvent('phantomchat_identity_unlocked', {npub: record.npub});
-      toast('Protection reset successfully. You can set a new PIN in settings.');
-    } catch(err) {
-      toast('Recovery failed: ' + (err instanceof Error ? err.message : String(err)));
+      if(!record) return;
+      const backup = await this.promptForBackup();
+      if(!backup) return;
+      const identity = recoverIdentity(record, backup);
+      await changeIdentityProtection(record, identity, 'none');
+      rootScope.dispatchEvent('phantomchat_identity_updated', {protectionType: 'none'});
+      toast('Browser key protection restored');
+    } catch{
+      toast('Could not recover this identity. Check that the backup belongs to this account.');
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -247,7 +167,9 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
       label.textContent = type === 'pin' ? 'Enter current PIN:' : 'Enter current passphrase:';
 
       const input = document.createElement('input');
-      input.type = type === 'pin' ? 'tel' : 'password';
+      input.type = 'password';
+      input.autocomplete = 'off';
+      if(type === 'pin') input.inputMode = 'numeric';
       input.classList.add('input-clear');
       if(type === 'pin') {
         input.pattern = '[0-9]*';
@@ -267,7 +189,8 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
       const confirmBtn = Button('btn-primary btn-color-primary');
       confirmBtn.textContent = 'Confirm';
       confirmBtn.addEventListener('click', () => {
-        const val = input.value.trim();
+        const val = input.value;
+        input.value = '';
         overlay.remove();
         resolve(val || null);
       });
@@ -281,7 +204,7 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
   }
 
   /**
-   * Prompt user for a new PIN (4-6 digits, with confirmation).
+   * Prompt user for a new PIN (6 digits, with confirmation).
    */
   private promptForNewPin(): Promise<string | null> {
     return new Promise((resolve) => {
@@ -292,21 +215,25 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
       dialog.classList.add('prompt-dialog');
 
       const label1 = document.createElement('label');
-      label1.textContent = 'Enter new PIN (4-6 digits):';
+      label1.textContent = 'Enter new PIN (6 digits):';
 
       const input1 = document.createElement('input');
-      input1.type = 'tel';
+      input1.type = 'password';
+      input1.inputMode = 'numeric';
       input1.pattern = '[0-9]*';
       input1.maxLength = 6;
+      input1.autocomplete = 'off';
       input1.classList.add('input-clear');
 
       const label2 = document.createElement('label');
       label2.textContent = 'Confirm PIN:';
 
       const input2 = document.createElement('input');
-      input2.type = 'tel';
+      input2.type = 'password';
+      input2.inputMode = 'numeric';
       input2.pattern = '[0-9]*';
       input2.maxLength = 6;
+      input2.autocomplete = 'off';
       input2.classList.add('input-clear');
 
       const error = document.createElement('div');
@@ -328,8 +255,8 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
         const pin = input1.value.trim();
         const confirm = input2.value.trim();
 
-        if(pin.length < 4 || pin.length > 6) {
-          error.textContent = 'PIN must be 4-6 digits';
+        if(pin.length !== 6) {
+          error.textContent = 'PIN must be 6 digits';
           return;
         }
         if(!/^\d+$/.test(pin)) {
@@ -342,6 +269,7 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
         }
 
         overlay.remove();
+        input1.value = input2.value = '';
         resolve(pin);
       });
 
@@ -369,6 +297,7 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
 
       const input1 = document.createElement('input');
       input1.type = 'password';
+      input1.autocomplete = 'off';
       input1.classList.add('input-clear');
 
       const label2 = document.createElement('label');
@@ -376,6 +305,7 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
 
       const input2 = document.createElement('input');
       input2.type = 'password';
+      input2.autocomplete = 'off';
       input2.classList.add('input-clear');
 
       const error = document.createElement('div');
@@ -397,8 +327,8 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
         const pp = input1.value;
         const confirm = input2.value;
 
-        if(pp.length < 1) {
-          error.textContent = 'Passphrase cannot be empty';
+        if(pp.trim().length < 12) {
+          error.textContent = 'Use a passphrase of at least 12 characters';
           return;
         }
         if(pp !== confirm) {
@@ -407,6 +337,7 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
         }
 
         overlay.remove();
+        input1.value = input2.value = '';
         resolve(pp);
       });
 
@@ -418,58 +349,38 @@ export default class AppPhantomChatSecurityTab extends SliderSuperTab {
     });
   }
 
-  /**
-   * Prompt user for seed phrase (12 words).
-   */
-  private promptForSeedPhrase(): Promise<string | null> {
+  private promptForBackup(): Promise<string | null> {
     return new Promise((resolve) => {
       const overlay = document.createElement('div');
       overlay.classList.add('prompt-overlay');
-
       const dialog = document.createElement('div');
       dialog.classList.add('prompt-dialog', 'prompt-dialog--wide');
-
       const label = document.createElement('label');
-      label.textContent = 'Enter your 12-word seed phrase:';
+      label.textContent = 'Recovery phrase or private key (nsec)';
+      const input = document.createElement('input');
+      input.type = 'password';
+      input.autocomplete = 'off';
+      input.classList.add('input-clear');
+      label.append(input);
 
-      const textarea = document.createElement('textarea');
-      textarea.rows = 3;
-      textarea.placeholder = 'word1 word2 word3 ... word12';
-      textarea.classList.add('input-clear');
-
-      const error = document.createElement('div');
-      error.classList.add('prompt-error');
-
-      const btnRow = document.createElement('div');
-      btnRow.classList.add('prompt-buttons');
-
-      const cancelBtn = Button('btn-primary btn-transparent');
-      cancelBtn.textContent = 'Cancel';
-      cancelBtn.addEventListener('click', () => {
+      const finish = (value: string | null) => {
+        input.value = '';
         overlay.remove();
-        resolve(null);
-      });
-
-      const confirmBtn = Button('btn-primary btn-color-primary');
-      confirmBtn.textContent = 'Recover';
-      confirmBtn.addEventListener('click', () => {
-        const seed = textarea.value.trim().toLowerCase();
-        const words = seed.split(/\s+/);
-
-        if(words.length !== 12) {
-          error.textContent = 'Seed phrase must be exactly 12 words';
-          return;
-        }
-
-        overlay.remove();
-        resolve(seed);
-      });
-
-      btnRow.append(cancelBtn, confirmBtn);
-      dialog.append(label, textarea, error, btnRow);
+        resolve(value);
+      };
+      const cancel = Button('btn-primary btn-transparent');
+      cancel.textContent = 'Cancel';
+      cancel.addEventListener('click', () => finish(null));
+      const confirm = Button('btn-primary btn-color-primary');
+      confirm.textContent = 'Recover';
+      confirm.addEventListener('click', () => finish(input.value || null));
+      const buttons = document.createElement('div');
+      buttons.classList.add('prompt-buttons');
+      buttons.append(cancel, confirm);
+      dialog.append(label, buttons);
       overlay.append(dialog);
       document.body.append(overlay);
-      textarea.focus();
+      input.focus();
     });
   }
 }

@@ -35,6 +35,7 @@ rootScope.addEventListener('phantomchat_identity_unlocked', (data) => {
 });
 
 rootScope.addEventListener('phantomchat_identity_updated', (data) => {
+  if(data.protectionType !== undefined) setProtectionType(data.protectionType);
   if(data.displayName !== undefined) setDisplayName(data.displayName || null);
   if(data.nip05 !== undefined) setNip05(data.nip05 || null);
   if(data.picture !== undefined) setPicture(data.picture || null);

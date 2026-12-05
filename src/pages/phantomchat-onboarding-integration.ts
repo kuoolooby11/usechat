@@ -13,8 +13,8 @@ import {isConversationSelected} from '@lib/phantomchat/selected-conversation';
  */
 
 import App from '../config/app';
-import {loadEncryptedIdentity, loadBrowserKey, decryptKeys} from '../lib/phantomchat/key-storage';
-import {importFromStored} from '../lib/phantomchat/nostr-identity';
+import type {EncryptedIdentityRecord} from '../lib/phantomchat/key-storage';
+import type {NostrIdentity} from '../lib/phantomchat/nostr-identity';
 import {PhantomChatBridge} from '../lib/phantomchat/phantomchat-bridge';
 import {PhantomChatOnboarding} from './phantomchat/onboarding';
 import {ChatAPI} from '../lib/phantomchat/chat-api';
@@ -82,35 +82,19 @@ export async function mountPhantomChatOnboarding(container: HTMLElement): Promis
   // moving through the heavy init instead of parking at 100%.
   const bootProgress = (window as any).__bootProgress as undefined | ((step: number, total: number, label?: string) => void);
 
-  const handleIdentity = async() => {
+  const handleIdentity = async(record: EncryptedIdentityRecord, identity: NostrIdentity) => {
     if(identityHandled) return;
     identityHandled = true;
     enableSessionSync(async() => { setGroupsSyncStatus('failed'); return false; });
-    window.removeEventListener('phantomchat-identity-created', handleIdentityFallback);
-    console.log('[PhantomChatOnboardingIntegration] onIdentityCreated fired');
-    bootProgress?.(5, 8, 'Decrypting identity');
+    bootProgress?.(5, 8, 'Identity unlocked');
 
     try {
-      // --- Load & decrypt identity ---
-      const record = await loadEncryptedIdentity();
-      if(!record) {
-        console.error('[PhantomChatOnboardingIntegration] no identity in callback');
-        return;
-      }
-      const browserKey = await loadBrowserKey();
-      if(!browserKey) {
-        console.error('[PhantomChatOnboardingIntegration] browser key missing');
-        return;
-      }
-      const {seed, nsec} = await decryptKeys(record.iv, record.encryptedKeys, browserKey);
-      const identity = importFromStored({seed, nsec});
-
       // Populate phantomchatIdentity store
       rootScope.dispatchEvent('phantomchat_identity_loaded', {
         npub: identity.npub,
         displayName: record.displayName || null,
         nip05: undefined,
-        protectionType: 'none'
+        protectionType: record.protectionType
       });
 
       // --- Initialize bridge ---
@@ -198,7 +182,7 @@ export async function mountPhantomChatOnboarding(container: HTMLElement): Promis
         npub: identity.npub,
         displayName: record.displayName || null,
         nip05: undefined,
-        protectionType: 'none'
+        protectionType: record.protectionType
       });
 
       // Hydrate own profile from the local cache BEFORE mounting so the
@@ -1156,16 +1140,8 @@ export async function mountPhantomChatOnboarding(container: HTMLElement): Promis
             }
 
             const {finalizeEvent} = await import('nostr-tools/pure');
-            const {loadEncryptedIdentity: loadEI, loadBrowserKey: loadBK, decryptKeys: dK} = await import('../lib/phantomchat/key-storage');
-            const {importFromStored: iFS} = await import('../lib/phantomchat/nostr-identity');
             const {hexToBytes} = await import('nostr-tools/utils');
-
-            const encRecord = await loadEI();
-            const bk = await loadBK();
-            if(!encRecord || !bk) throw new Error('No encrypted identity');
-            const {seed: s, nsec: ns} = await dK(encRecord.iv, encRecord.encryptedKeys, bk);
-            const id = iFS({seed: s, nsec: ns});
-            const sk = hexToBytes(id.privateKey);
+            const sk = hexToBytes(identity.privateKey);
 
             // Merge cached profile fields so we don't clobber picture/about/
             // website/lud16/nip05 when republishing.
@@ -1202,8 +1178,6 @@ export async function mountPhantomChatOnboarding(container: HTMLElement): Promis
 
   onboarding.onIdentityCreated = handleIdentity;
 
-  const handleIdentityFallback = () => handleIdentity();
-  window.addEventListener('phantomchat-identity-created', handleIdentityFallback);
 
   await onboarding.init();
 

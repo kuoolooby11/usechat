@@ -36,12 +36,12 @@ vi.mock('@components/wrappers/sticker', () => ({default: vi.fn()}));
 
 // Mock key-storage to prevent cross-test pollution from shared fake-indexeddb
 const mockLoadEncrypted = vi.fn().mockResolvedValue(null);
-const mockSaveEncrypted = vi.fn().mockResolvedValue(undefined);
-const mockSaveBrowserKey = vi.fn().mockResolvedValue(undefined);
+const mockCommitIdentity = vi.fn().mockResolvedValue(undefined);
+const mockUnlockIdentity = vi.fn().mockResolvedValue({npub: 'fixture'});
+vi.mock('@lib/phantomchat/identity-protection', () => ({unlockIdentity: (...args: any[]) => mockUnlockIdentity(...args)}));
 vi.mock('@lib/phantomchat/key-storage', () => ({
   loadEncryptedIdentity: (...args: any[]) => mockLoadEncrypted(...args),
-  saveEncryptedIdentity: (...args: any[]) => mockSaveEncrypted(...args),
-  saveBrowserKey: (...args: any[]) => mockSaveBrowserKey(...args),
+  commitIdentityProtection: (...args: any[]) => mockCommitIdentity(...args),
   generateBrowserScopedKey: vi.fn().mockResolvedValue(new Uint8Array(32)),
   encryptKeys: vi.fn().mockResolvedValue({iv: 'mock-iv', ciphertext: 'mock-cipher'})
 }));
@@ -182,10 +182,44 @@ describe('PhantomChatOnboarding (npub-based)', () => {
     });
   });
 
+  it('keeps a saved PIN identity locked until the correct secret is entered', async() => {
+    document.body.append(onboarding.container);
+    mockLoadEncrypted.mockResolvedValueOnce({protectionType: 'pin'});
+    mockUnlockIdentity.mockRejectedValueOnce(new Error('wrong PIN'));
+    const startChat = vi.fn();
+    onboarding.onIdentityCreated = startChat;
+    await onboarding.init();
+
+    expect(startChat).not.toHaveBeenCalled();
+    const form = onboarding.container.querySelector('form')!;
+    const input = form.querySelector('input')!;
+    expect(input.type).toBe('password');
+    input.value = '1234';
+    form.dispatchEvent(new Event('submit', {cancelable: true}));
+    await vi.waitFor(() => expect(form.textContent).toContain('Incorrect PIN.'));
+    expect(input.value).toBe('');
+    expect(startChat).not.toHaveBeenCalled();
+
+    input.value = '246810';
+    form.dispatchEvent(new Event('submit', {cancelable: true}));
+    await vi.waitFor(() => expect(startChat).toHaveBeenCalledOnce());
+  });
+
+  it('stays locked if identity storage cannot be read', async() => {
+    mockLoadEncrypted.mockRejectedValueOnce(new Error('storage unavailable'));
+    const startChat = vi.fn();
+    onboarding.onIdentityCreated = startChat;
+    await onboarding.init();
+    expect(onboarding.container.textContent).toContain('Could not read the saved identity');
+    expect(findButton(onboarding.container, 'Create New Identity')).toBeNull();
+    expect(startChat).not.toHaveBeenCalled();
+  });
+
   describe('Migration', () => {
     it('runs silently before onboarding if old identity exists', async() => {
       // Mock migration to simulate existing old identity
       mockNeedsMigration.mockResolvedValueOnce(true);
+      mockLoadEncrypted.mockResolvedValueOnce(null).mockResolvedValueOnce({protectionType: 'none'});
       const {migrateOwnIdToNpub} = await import('@lib/phantomchat/migration');
       (migrateOwnIdToNpub as any).mockResolvedValueOnce({migrated: true});
 

@@ -145,17 +145,52 @@ export async function saveEncryptedIdentity(record: EncryptedIdentityRecord): Pr
  * Load the encrypted identity record from IndexedDB.
  */
 export async function loadEncryptedIdentity(): Promise<EncryptedIdentityRecord | null> {
+  const db = await openDB();
   try {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction(IDENTITY_STORE, 'readonly');
       const store = tx.objectStore(IDENTITY_STORE);
       const req = store.get('current');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => resolve(req.result || null);
     });
-  } catch{
-    return null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Commit the ciphertext and browser key together. Comparing the previous IV
+ * prevents another tab's protection change from being overwritten.
+ */
+export async function commitIdentityProtection(
+  record: EncryptedIdentityRecord,
+  previous: EncryptedIdentityRecord | null,
+  browserKey?: CryptoKey
+): Promise<void> {
+  const db = await openDB();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([IDENTITY_STORE, KEYS_STORE], 'readwrite');
+      const identities = tx.objectStore(IDENTITY_STORE);
+      const keys = tx.objectStore(KEYS_STORE);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('Identity changed in another tab'));
+      const read = identities.get('current');
+      read.onsuccess = () => {
+        const current: EncryptedIdentityRecord | undefined = read.result;
+        if(previous ? !current || current.npub !== previous.npub ||
+          current.iv.length !== previous.iv.length || !current.iv.every((byte, i) => byte === previous.iv[i]) : current) {
+          tx.abort();
+          return;
+        }
+        identities.put(record);
+        if(browserKey) keys.put({id: 'browser-key', key: browserKey});
+        else keys.delete('browser-key');
+      };
+    });
+  } finally {
+    db.close();
   }
 }
 

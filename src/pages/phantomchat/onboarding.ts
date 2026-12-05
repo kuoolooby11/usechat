@@ -15,13 +15,12 @@ import {
 import {
   generateBrowserScopedKey,
   encryptKeys,
-  saveEncryptedIdentity,
-  saveBrowserKey,
+  commitIdentityProtection,
   loadEncryptedIdentity,
   EncryptedIdentityRecord
 } from '@lib/phantomchat/key-storage';
 import {needsMigration, migrateOwnIdToNpub} from '@lib/phantomchat/migration';
-import rootScope from '@lib/rootScope';
+import {changeIdentityProtection, recoverIdentity, unlockIdentity} from '@lib/phantomchat/identity-protection';
 import Button from '@components/button';
 import InputField from '@components/inputField';
 import toggleDisability from '@helpers/dom/toggleDisability';
@@ -36,7 +35,9 @@ type OnboardingStep = 'welcome' | 'create' | 'import' | 'display-name';
 
 export class PhantomChatOnboarding {
   public container: HTMLElement;
-  public onIdentityCreated: (() => void) | null = null;
+  public onIdentityCreated: ((record: EncryptedIdentityRecord, identity: NostrIdentity) => void) | null = null;
+  private failedAttempts = 0;
+  private retryAt = 0;
 
   private currentStep: OnboardingStep = 'welcome';
   private identity: NostrIdentity | null = null;
@@ -48,38 +49,134 @@ export class PhantomChatOnboarding {
 
   public async init(): Promise<void> {
     try {
-      if(await needsMigration()) {
-        const result = await migrateOwnIdToNpub();
-        if(result.migrated) {
-          this.notifyIdentityCreated();
+      let record = await loadEncryptedIdentity();
+      if(!record && await needsMigration()) {
+        await migrateOwnIdToNpub();
+        record = await loadEncryptedIdentity();
+      }
+      if(!record) {
+        this.showWelcome();
+      } else if(record.protectionType === 'none') {
+        try {
+          this.notifyIdentityCreated(record, await unlockIdentity(record));
           return;
+        } catch{
+          this.showUnlock(record, 'The browser key could not unlock this identity.');
         }
+      } else {
+        this.showUnlock(record);
       }
-    } catch{}
-
-    try {
-      const existing = await loadEncryptedIdentity();
-      if(existing) {
-        this.notifyIdentityCreated();
-        return;
-      }
-    } catch{}
-
-    this.showWelcome();
+    } catch{
+      this.showUnavailable('Could not read the saved identity. Try again.');
+    }
     requestAnimationFrame(() => (window as any).__hideBootSplash?.());
   }
 
-  private notifyIdentityCreated(): void {
-    window.dispatchEvent(new CustomEvent('phantomchat-identity-created', {
-      detail: {timestamp: Date.now()}
-    }));
-    if(this.onIdentityCreated) {
-      this.onIdentityCreated();
-    }
+  private notifyIdentityCreated(record: EncryptedIdentityRecord, identity: NostrIdentity): void {
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.textContent = 'Loading chats…';
+    this.container.replaceChildren(status);
+    this.identity = null;
+    this.onIdentityCreated?.(record, identity);
   }
 
-  public navigateToChat(): void {
-    this.notifyIdentityCreated();
+  private showUnavailable(message: string): void {
+    const heading = document.createElement('h1');
+    heading.textContent = 'Identity locked';
+    const status = document.createElement('p');
+    status.textContent = message;
+    const retry = Button('btn-primary btn-color-primary');
+    retry.textContent = 'Try again';
+    retry.addEventListener('click', () => {
+      retry.disabled = true;
+      void this.init();
+    });
+    this.container.replaceChildren(heading, status, retry);
+  }
+
+  private showUnlock(record: EncryptedIdentityRecord, message = '', recovery = false): void {
+    const credential = record.protectionType === 'pin' ? 'PIN' : 'passphrase';
+    const form = document.createElement('form');
+    form.className = 'input-wrapper';
+    const heading = document.createElement('h1');
+    heading.textContent = recovery ? 'Recover identity' : 'Unlock your identity';
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.textContent = message;
+
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.id = 'phantomchat-unlock-secret';
+    input.className = 'input-field-input';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    if(!recovery && record.protectionType === 'pin') input.inputMode = 'numeric';
+    const label = document.createElement('label');
+    label.htmlFor = input.id;
+    label.textContent = recovery ? 'Recovery phrase or private key (nsec)' : `Enter ${credential}`;
+
+    const submit = Button('btn-primary btn-color-primary');
+    submit.type = 'submit';
+    submit.textContent = recovery ? 'Recover' : record.protectionType === 'none' ? 'Try again' : 'Unlock';
+    const cancel = Button('btn-primary btn-transparent');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', () => {
+      input.value = '';
+      if(recovery) this.showUnlock(record);
+      else this.showUnavailable('Unlock to access your chats.');
+    });
+    const recover = Button('btn-primary btn-transparent');
+    recover.type = 'button';
+    recover.textContent = 'Use a recovery backup';
+    recover.addEventListener('click', () => {
+      input.value = '';
+      this.showUnlock(record, 'Use a backup belonging to this identity. This resets its protection to the browser key.', true);
+    });
+
+    form.append(heading, status);
+    if(recovery || record.protectionType !== 'none') form.append(label, input);
+    form.append(submit, cancel);
+    if(!recovery) form.append(recover);
+    this.container.replaceChildren(form);
+
+    form.addEventListener('submit', async(event) => {
+      event.preventDefault();
+      if(submit.disabled) return;
+      const remaining = Math.ceil((this.retryAt - Date.now()) / 1000);
+      if(!recovery && remaining > 0) {
+        status.textContent = `Try again in ${remaining} seconds.`;
+        return;
+      }
+      submit.disabled = true;
+      recover.disabled = true;
+      input.disabled = true;
+      // Recovery writes disk state. Keep the form active until that transaction settles.
+      cancel.disabled = recovery;
+      let value = input.value;
+      input.value = '';
+      try {
+        const identity = recovery ? recoverIdentity(record, value) : await unlockIdentity(record, value);
+        if(!form.isConnected) return;
+        const current = recovery ? await changeIdentityProtection(record, identity, 'none') : record;
+        if(form.isConnected) this.notifyIdentityCreated(current, identity);
+      } catch{
+        if(!form.isConnected) return;
+        if(!recovery && record.protectionType !== 'none') {
+          ++this.failedAttempts;
+          if(this.failedAttempts >= 3) {
+            this.retryAt = Date.now() + Math.min(30, 2 ** (this.failedAttempts - 2)) * 1000;
+          }
+        }
+        status.textContent = recovery ? 'Could not recover this identity. Check that the backup belongs to this account.' :
+          record.protectionType === 'none' ? 'The browser key could not unlock this identity.' : `Incorrect ${credential}.`;
+      } finally {
+        value = '';
+        submit.disabled = recover.disabled = input.disabled = cancel.disabled = false;
+      }
+    });
+    if(input.isConnected) input.focus();
   }
 
   // ─── Step 1: Welcome ────────────────────────────────────────────────
@@ -255,8 +352,8 @@ export class PhantomChatOnboarding {
           try {
             this.identity = importFromNsec(value);
             this.showDisplayName();
-          } catch(err) {
-            errorEl.textContent = 'Failed to import key: ' + (err as Error).message;
+          } catch{
+            errorEl.textContent = 'Invalid private key.';
           }
           return;
         }
@@ -269,8 +366,8 @@ export class PhantomChatOnboarding {
         try {
           this.identity = importFromMnemonic(words.join(' ').trim());
           this.showDisplayName();
-        } catch(err) {
-          errorEl.textContent = 'Failed to import: ' + (err as Error).message;
+        } catch{
+          errorEl.textContent = 'Invalid recovery phrase.';
         }
       };
 
@@ -312,8 +409,8 @@ export class PhantomChatOnboarding {
             this.identity = importFromNsec(value);
             errorEl.textContent = '';
             this.showDisplayName();
-          } catch(err) {
-            errorEl.textContent = 'Failed to import key: ' + (err as Error).message;
+          } catch{
+            errorEl.textContent = 'Invalid private key.';
           }
           return;
         }
@@ -356,8 +453,8 @@ export class PhantomChatOnboarding {
       try {
         this.identity = importFromMnemonic(mnemonic);
         this.showDisplayName();
-      } catch(err) {
-        errorEl.textContent = 'Failed to import: ' + (err as Error).message;
+      } catch{
+        errorEl.textContent = 'Invalid recovery phrase.';
       }
     });
 
@@ -428,10 +525,6 @@ export class PhantomChatOnboarding {
 
   // ─── Completion ────────────────────────────────────────────────────
 
-  private withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
-    return Promise.race([promise, new Promise<undefined>(r => setTimeout(() => r(undefined), ms))]);
-  }
-
   private async completeOnboarding(displayName?: string, clickedBtn?: HTMLButtonElement): Promise<void> {
     if(!this.identity) return;
 
@@ -459,22 +552,11 @@ export class PhantomChatOnboarding {
         createdAt: Date.now()
       };
 
-      await this.withTimeout(saveEncryptedIdentity(record), 5000);
-      await this.withTimeout(saveBrowserKey(browserKey), 5000);
-
-      try {
-        rootScope.dispatchEvent('phantomchat_identity_loaded', {
-          npub: this.identity.npub,
-          displayName,
-          nip05: undefined,
-          protectionType: 'none'
-        });
-      } catch{}
-
-      this.notifyIdentityCreated();
-    } catch(err) {
-      console.error('[Onboarding] Failed to save identity:', err);
-      this.notifyIdentityCreated();
+      await commitIdentityProtection(record, null, browserKey);
+      this.notifyIdentityCreated(record, this.identity);
+    } catch{
+      toggleDisability([...buttons] as HTMLButtonElement[], false);
+      this.showUnavailable('Could not safely save the identity. Try again.');
     }
   }
 
