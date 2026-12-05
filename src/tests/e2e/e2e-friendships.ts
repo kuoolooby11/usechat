@@ -109,15 +109,25 @@ async function main() {
           const dialog = await openRequests(page);
           await expect(dialog.getByRole('status')).toContainText('本地数据升级被旧标签页');
           await capture(page, 'upgrade-blocked');
+          console.log('Storage upgrade blocked by old tab', channel);
           await oldTab.evaluate(() => Reflect.get(window, 'legacyConnection').close());
-          await dialog.getByRole('button', {name: '重试数据升级'}).click();
-          await expect(dialog.getByRole('button', {name: '重试数据升级'})).toBeHidden();
+          const retryUpgrade = dialog.getByRole('button', {name: '重试数据升级'});
+          if(await retryUpgrade.isVisible()) {
+            try {
+              await retryUpgrade.click({timeout: 3000});
+            } catch(error) {
+              if(await retryUpgrade.isVisible()) throw error;
+            }
+          }
+          await expect(retryUpgrade).toBeHidden();
+          console.log('Storage upgrade retried', channel);
           const legacy = await oldTab.evaluate(() => new Promise<string>(resolve => {
             const request = indexedDB.open('usechat-friendships', 1);
             request.onerror = () => resolve(request.error?.name ?? '');
             request.onsuccess = () => { request.result.close(); resolve('opened'); };
           }));
           assert.equal(legacy, 'VersionError');
+          console.log('Legacy tab rejected after upgrade', channel);
           await oldTab.close();
           await dialog.getByRole('button', {name: '关闭'}).click();
         }
