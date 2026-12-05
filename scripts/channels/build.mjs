@@ -70,6 +70,8 @@ try {
       // Only backport the unlock entry points needed to read shared identities.
       run('git', ['apply', '--no-index', '--directory=' + relative(root, tree),
         'scripts/channels/stable-identity-unlock.patch', 'scripts/channels/stable-first-send.patch']);
+      run('git', ['apply', '--no-index', '--directory=' + relative(root, tree),
+        'scripts/channels/stable-first-open-history.patch']);
       patch('src/components/sidebarLeft/tabs/privacyAndSecurity.ts', "title: 'Recovery Phrase'", "title: '身份备份'");
       patch('src/components/sidebarLeft/tabs/privacyAndSecurity.ts', "subtitle: 'View your 12-word backup to restore access'", "subtitle: '备份个人 ID 和登录密钥'");
       patch('src/components/sidebarLeft/tabs/settings.ts', "text: 'EditAccount.Logout'", "regularText: '退出登录'");

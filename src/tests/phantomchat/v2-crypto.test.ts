@@ -537,14 +537,14 @@ describe('PhantomChat Protocol v2 — cross-repo shared test vector', () => {
       expect(event.tags.some((t: string[]) => t[0] === 'v' && t[1] === 'pc-v2')).toBe(true);
       expect(verifyEvent(event as any)).toBe(true);
 
-      // Inner half: rumorId must match the pinned vector
-      expect(rumorId).toBe(EXPECTED_RUMOR_ID);
+      // New wraps include a nonce. The separate hash-vector test still checks the legacy wire shape.
+      expect(rumorId).not.toBe(EXPECTED_RUMOR_ID);
 
       // Unwrap recovers the correct rumor
       const rumor = await unwrapV2(event, recipientSk);
       expect(rumor.content).toBe(PLAINTEXT);
       expect(rumor.pubkey).toBe(senderPk);
-      expect(rumor.id).toBe(EXPECTED_RUMOR_ID);
+      expect(rumor.id).toBe(rumorId);
       expect(rumor.kind).toBe(14);
       expect(rumor.created_at).toBe(FIXED_CREATED_AT);
     } finally {
