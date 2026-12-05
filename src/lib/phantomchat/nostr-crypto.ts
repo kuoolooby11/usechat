@@ -274,7 +274,9 @@ export async function wrapV2(
   const rumor = finalizeEvent({
     kind: 14,
     created_at: Math.floor(nowMs / 1000),
-    tags,
+    // Distinguish intentional sends of the same text within one millisecond.
+    // The nonce is in the encrypted rumor, and all retries keep that rumor.
+    tags: [...tags, ['nonce', crypto.randomUUID()]],
     content
   }, senderSk);
   const rumorId = rumor.id;
@@ -580,7 +582,7 @@ export function wrapNip17Message(
   replyTo?: {eventId: string; relayUrl?: string}
 ): {wraps: NTNostrEvent[]; rumorId: string; rumor: UnsignedEvent} {
   const senderPubHex = getPublicKey(senderSk);
-  const tags: string[][] = [['p', recipientPubHex]];
+  const tags: string[][] = [['p', recipientPubHex], ['nonce', crypto.randomUUID()]];
   if(replyTo) {
     tags.push(['e', replyTo.eventId, replyTo.relayUrl || '', 'reply']);
   }
