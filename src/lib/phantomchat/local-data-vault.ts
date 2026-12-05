@@ -81,28 +81,47 @@ export class LocalDataVault {
   }
 
   async encrypt(namespace: string, primaryKey: string, value: string): Promise<LocalDataEnvelope> {
+    const bytes = encoder.encode(value);
+    try {
+      return await this.encryptBytes(namespace, primaryKey, bytes);
+    } finally {
+      bytes.fill(0);
+    }
+  }
+
+  async encryptBytes(namespace: string, primaryKey: string, bytes: Uint8Array): Promise<LocalDataEnvelope> {
     const key = this.requireKey();
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await crypto.subtle.encrypt(
       parameters(iv, context('usechat-local-data-record-v1', this.owner, namespace, primaryKey)),
-      key, encoder.encode(value)
+      key, bytes
     );
     this.requireKey();
     return {version: 1, iv, ciphertext};
   }
 
   async decrypt(namespace: string, primaryKey: string, envelope: LocalDataEnvelope): Promise<string> {
-    const key = this.requireKey();
-    checkEnvelope(envelope);
-    const plaintext = await crypto.subtle.decrypt(
-      parameters(envelope.iv, context('usechat-local-data-record-v1', this.owner, namespace, primaryKey)),
-      key, envelope.ciphertext
-    );
+    const plaintext = await this.decryptBytes(namespace, primaryKey, envelope);
     try {
-      this.requireKey();
       return decoder.decode(plaintext);
     } finally {
-      new Uint8Array(plaintext).fill(0);
+      plaintext.fill(0);
+    }
+  }
+
+  async decryptBytes(namespace: string, primaryKey: string, envelope: LocalDataEnvelope): Promise<Uint8Array> {
+    const key = this.requireKey();
+    checkEnvelope(envelope);
+    const plaintext = new Uint8Array(await crypto.subtle.decrypt(
+      parameters(envelope.iv, context('usechat-local-data-record-v1', this.owner, namespace, primaryKey)),
+      key, envelope.ciphertext
+    ));
+    try {
+      this.requireKey();
+      return plaintext;
+    } catch(error) {
+      plaintext.fill(0);
+      throw error;
     }
   }
 }
