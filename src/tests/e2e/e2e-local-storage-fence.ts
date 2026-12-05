@@ -24,7 +24,9 @@ async function main() {
   const bundle = await build({
     stdin: {
       contents: `export * from './src/lib/phantomchat/local-data-migration';
-        export * from './src/lib/phantomchat/local-data-vault';`,
+        export * from './src/lib/phantomchat/local-data-vault';
+        export * from './src/lib/phantomchat/local-data-session';
+        export * from './src/lib/phantomchat/phantomchat-local-media';`,
       resolveDir: process.cwd()
     },
     bundle: true, format: 'esm', write: false, platform: 'browser'
@@ -129,15 +131,75 @@ async function main() {
       before: {id: 'record', json: 'legacy private note'},
       encrypted: true, version: 1, ivBytes: 12, abortPreserved: true, restored: true
     });
+    await oldTab.evaluate(async() => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('phantomchat-local-media', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('media', {keyPath: 'id'});
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('media', 'readwrite');
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error);
+          tx.objectStore('media').put({id: 'legacy-media', bytes: new Uint8Array([4, 2]).buffer});
+        });
+      } finally {
+        db.close();
+      }
+    });
+    const mediaEvidence = await stable.evaluate(async() => {
+      const {startLocalDataSession, putLocalMedia, streamLocalMedia, getLocalMedia} = await import('/migration.js' as string);
+      await startLocalDataSession('a'.repeat(64), new Uint8Array(32).fill(25));
+      const size = 1024 * 1024 + 8;
+      const bytes = new Uint8Array(size).fill(57);
+      await putLocalMedia('media-1', new Blob([bytes], {type: 'image/png'}));
+      const file = await streamLocalMedia('media-1');
+      const reader = file.stream.getReader();
+      const first = await reader.read(), second = await reader.read();
+      const streamed = first.value.length === 1024 * 1024 && second.value.length === 8 &&
+        first.value.every((byte: number) => byte === 57) && second.value.every((byte: number) => byte === 57) &&
+        (await reader.read()).done && file.type === 'image/png';
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('phantomchat-local-media', 2);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const records = (store: string) => new Promise<any[]>((resolve, reject) => {
+        const request = db.transaction(store).objectStore(store).getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const legacy = await records('media');
+      const chunks = await records('encrypted-media-chunks');
+      const manifests = await records('encrypted-media');
+      db.close();
+      const ciphertextOnly = chunks.length === 2 && manifests.length === 1 &&
+        [...chunks, ...manifests].every(row => !row.bytes && !row.mimeType &&
+          row.sealed.iv.length === 12 && row.sealed.ciphertext.byteLength > 16);
+      await startLocalDataSession('b'.repeat(64), new Uint8Array(32).fill(26));
+      return {ciphertextOnly, streamed, otherOwnerBlocked: await getLocalMedia('media-1') === null,
+        ambiguousLegacyPreserved: legacy.length === 1 && new Uint8Array(legacy[0].bytes)[1] === 2};
+    });
+    assert.deepEqual(mediaEvidence, {
+      ciphertextOnly: true, streamed: true, otherOwnerBlocked: true, ambiguousLegacyPreserved: true
+    });
+    assert.equal(await oldTab.evaluate(() => new Promise(resolve => {
+      const request = indexedDB.open('phantomchat-local-media', 1);
+      request.onerror = () => resolve(request.error?.name);
+      request.onsuccess = () => { request.result.close(); resolve('opened'); };
+    })), 'VersionError');
     await stable.locator('#evidence').evaluate((element, report) => {
       element.textContent = JSON.stringify(report, null, 2);
-    }, {oldTab: 'VersionError', oldServiceWorker: 'VersionError', stable: 'v2', preview: 'v2', ...evidence});
+    }, {oldTab: 'VersionError', oldServiceWorker: 'VersionError', stable: 'v2', preview: 'v2', ...evidence, media: mediaEvidence});
     const directory = process.env.FRIENDSHIP_SCREENSHOTS;
     if(directory) {
       await mkdir(directory, {recursive: true});
       await stable.screenshot({path: join(directory, 'indexeddb-fence.png')});
     }
     console.log('PASS old tab and Service Worker fenced, atomic rollback and retry:', evidence);
+    console.log('PASS media cache and legacy fence:', mediaEvidence);
   } finally {
     await browser.close();
     server.closeAllConnections();
