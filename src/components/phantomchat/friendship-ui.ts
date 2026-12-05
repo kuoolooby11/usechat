@@ -1,4 +1,6 @@
 import Button from '@components/button';
+import Icon from '@components/icon';
+import {FOLDER_ID_ALL} from '@appManagers/constants';
 import InputField from '@components/inputField';
 import {decodePubkey, npubEncode} from '@lib/phantomchat/nostr-identity';
 import {getMapping} from '@lib/phantomchat/virtual-peers-db';
@@ -9,16 +11,39 @@ type Service = ReturnType<typeof initFriendships>;
 const statuses = {pending: '等待对方同意', accepted: '已成为好友', declined: '已拒绝', withdrawn: '已撤回', expired: '已过期'};
 
 export function mountFriendshipEntry(service: Service) {
-  const toolbar = document.querySelector('.sidebar-tools-button');
-  if(!toolbar || document.querySelector('.usechat-friend-entry')) return;
-  const open = Button('btn-primary btn-transparent usechat-friend-entry');
-  open.type = 'button';
-  const caption = document.createElement('span');
-  caption.textContent = '好友申请';
-  const badge = document.createElement('span');
-  badge.className = 'usechat-friend-count';
-  open.append(caption, badge);
-  toolbar.after(open);
+  if(document.querySelector('.usechat-friend-dialog')) return;
+
+  const makeEntry = (style: string) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `usechat-friend-entry ${style}`;
+    button.setAttribute('aria-haspopup', 'dialog');
+    const caption = document.createElement('span');
+    caption.textContent = '好友申请';
+    const badge = document.createElement('span');
+    badge.className = 'usechat-friend-count';
+    badge.setAttribute('aria-hidden', 'true');
+    button.append(Icon('group_filled', 'usechat-friend-icon'), caption, badge);
+    return {button, badge};
+  };
+
+  const rail = makeEntry('folders-sidebar__folder-item usechat-friend-rail');
+  const strip = makeEntry('chatlist-folder-badge usechat-friend-strip');
+  // Keep this action outside the indexed folder targets used by horizontalMenu.
+  // CSS places it after Chats without shifting the selected folder indices.
+  strip.button.dataset.tab = '-1';
+  const railContainer = document.getElementById('folders-sidebar');
+  const folderTabs = document.getElementById('folders-tabs');
+  const placeEntries = () => {
+    const chats = railContainer?.querySelector(`[data-filter-id="${FOLDER_ID_ALL}"]`);
+    if(chats && chats.nextElementSibling !== rail.button) chats.after(rail.button);
+    if(folderTabs && folderTabs.lastElementChild !== strip.button) folderTabs.append(strip.button);
+  };
+  // The rail is created and disposed when the folder layout preference changes.
+  const layout = new MutationObserver(placeEntries);
+  if(railContainer) layout.observe(railContainer, {childList: true, subtree: true});
+  if(folderTabs) layout.observe(folderTabs, {childList: true});
+  placeEntries();
 
   const dialog = document.createElement('dialog');
   dialog.className = 'usechat-friend-dialog';
@@ -42,7 +67,9 @@ export function mountFriendshipEntry(service: Service) {
   const close = Button('btn-primary btn-transparent');
   close.textContent = '关闭';
   close.addEventListener('click', () => dialog.close());
-  dialog.append(title, close, form, status, list);
+  const header = document.createElement('header');
+  header.append(title, close);
+  dialog.append(header, form, status, list);
   document.body.append(dialog);
 
   const action = (text: string, onClick: () => Promise<void>) => {
@@ -63,14 +90,21 @@ export function mountFriendshipEntry(service: Service) {
   const render = () => {
     const entries = service.snapshot();
     const unread = entries.filter(entry => entry.direction === 'incoming' && entry.state === 'pending').length;
-    badge.hidden = unread === 0;
-    badge.textContent = String(unread);
-    open.setAttribute('aria-label', unread ? `好友申请，${unread} 条待处理` : '好友申请');
+    for(const {button, badge} of [rail, strip]) {
+      badge.hidden = unread === 0;
+      badge.textContent = String(unread);
+      button.setAttribute('aria-label', unread ? `好友申请，${unread} 条待处理` : '好友申请');
+    }
     if(!dialog.open) return;
     list.replaceChildren();
     const friends = document.createElement('h3');
     friends.textContent = '好友列表';
     list.append(friends);
+    if(!entries.some(entry => entry.state !== 'accepted')) {
+      const empty = document.createElement('p');
+      empty.textContent = '暂无好友申请。';
+      list.append(empty);
+    }
     const shown = new Set<string>();
     for(const entry of entries.filter(entry => entry.state === 'accepted')) {
       if(shown.has(entry.peer)) continue;
@@ -141,9 +175,11 @@ export function mountFriendshipEntry(service: Service) {
     }
   });
   service.addEventListener('change', render);
-  open.addEventListener('click', () => {
-    dialog.showModal();
-    render();
-  });
+  for(const {button} of [rail, strip]) {
+    button.addEventListener('click', () => {
+      dialog.showModal();
+      render();
+    });
+  }
   render();
 }
