@@ -1,7 +1,7 @@
 /** Run after pnpm build. Each account uses its own Chromium profile directory. */
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import express from 'express';
@@ -11,6 +11,20 @@ import {startRetainingRelay} from './helpers/retaining-relay';
 async function openRequests(page: Page) {
   await page.getByRole('button', {name: /^好友申请/}).click();
   return page.getByRole('dialog', {name: '好友申请'});
+}
+
+async function verifyNavigation(page: Page, mobile: boolean) {
+  const nav = page.locator(mobile ? '#folders-tabs' : '#folders-sidebar');
+  const entry = nav.getByRole('button', {name: '好友申请', exact: true});
+  await expect(entry).toBeInViewport();
+  await expect(entry.locator('.usechat-friend-count')).toBeHidden();
+  const chats = await nav.locator('[data-filter-id="0"]').boundingBox();
+  const groups = await nav.locator('[data-filter-id="3"]').boundingBox();
+  const requests = await entry.boundingBox();
+  assert.ok(chats && groups && requests);
+  const axis = mobile ? 'x' : 'y';
+  assert.ok(chats[axis] < requests[axis] && requests[axis] < groups[axis],
+    '好友申请 must be between Chats and Groups');
 }
 
 async function sendRequest(page: Page, npub: string, note: string) {
@@ -32,10 +46,21 @@ async function main() {
   const origin = `http://127.0.0.1:${addr.port}`;
   const root = await mkdtemp(join(tmpdir(), 'usechat-friends-'));
   const contexts = new Set<BrowserContext>();
+  const screenshots = process.env.FRIENDSHIP_SCREENSHOTS;
+  if(screenshots) await mkdir(screenshots, {recursive: true});
   try {
     for(const [channel, path] of [['stable', '/?channel=stable'], ['preview', '/preview/index.html?channel=preview']]) {
+      const capture = (page: Page, step: string) =>
+        screenshots && page.screenshot({path: join(screenshots, `${channel}-${step}.png`), animations: 'disabled'});
       async function profile(label: string, register = true) {
-        const ctx = await chromium.launchPersistentContext(join(root, channel + label), {executablePath: process.env.CHROMIUM_PATH});
+        const mobile = label === 'Bob';
+        const ctx = await chromium.launchPersistentContext(join(root, channel + label), {
+          executablePath: process.env.CHROMIUM_PATH,
+          viewport: mobile ? {width: 390, height: 844} : {width: 1440, height: 960},
+          isMobile: mobile,
+          hasTouch: mobile,
+          deviceScaleFactor: 1
+        });
         contexts.add(ctx);
         const close = async() => { await ctx.close(); contexts.delete(ctx); };
         await ctx.addInitScript(urls => {
@@ -60,6 +85,7 @@ async function main() {
           console.error('Friendship UI unavailable', channel, register ? 'registration' : 'restart', headings);
           throw error;
         }
+        if(register) await verifyNavigation(page, mobile);
         return {page, npub, close};
       }
       console.log('Registering independent Chromium profiles', channel);
@@ -84,12 +110,20 @@ async function main() {
       await expect(a.getByRole('button', {name: 'Bob', exact: true})).toHaveCount(0);
       console.log('Testing offline delivery and mutual acceptance', channel);
       await bob.close();
-      await sendRequest(alice.page, bobNpub, '离线时发送');
+      await sendRequest(alice.page, bobNpub, '你好，我是 Alice。');
+      await capture(alice.page, 'sent-desktop');
       bob = await profile('Bob', false);
       await expect(bob.page.getByRole('button', {name: '好友申请，1 条待处理'})).toBeVisible({timeout: 35000});
+      await capture(bob.page, 'badge-mobile');
       const reopened = await openRequests(bob.page);
-      await reopened.getByTestId('friend-request').filter({hasText: '离线时发送'})
-      .getByRole('button', {name: '同意'}).click();
+      const pending = reopened.getByTestId('friend-request').filter({hasText: '你好，我是 Alice。'});
+      await expect(pending).toContainText(alice.npub);
+      await expect(pending).toContainText('Alice');
+      await expect(pending.getByRole('button', {name: '拒绝'})).toBeInViewport();
+      await capture(bob.page, 'received-mobile');
+      await pending.getByRole('button', {name: '同意'}).click();
+      await expect(reopened.getByRole('button', {name: 'Alice', exact: true})).toBeVisible();
+      await capture(bob.page, 'accepted-mobile');
       await a.getByRole('button', {name: 'Bob', exact: true}).click({timeout: 35000});
       await reopened.getByRole('button', {name: 'Alice', exact: true}).click();
       console.log('Testing first sends and reload', channel);
