@@ -310,6 +310,7 @@ export class ChatAPI {
         void this.handleQueueFlushed(info);
       });
     }
+    this.offlineQueue?.setBeforePublish?.((appMessageId, rumorId) => this.prepareOutgoingRumor(appMessageId, rumorId));
 
     // Wire receipt handler from relay pool to delivery tracker
     if(typeof this.relayPool.setOnReceipt === 'function') {
@@ -928,10 +929,8 @@ export class ChatAPI {
     // multi-second publish/Blossom-upload window made getHistory re-read the
     // store, find nothing, and the optimistic bubble vanished until the
     // self-echo or the late save landed — the "message disappears on chat
-    // switch, reappears a few seconds later" bug. We re-key messageId ->
-    // rumorId after publish (below), exactly like the offline-queue flush
-    // (handleQueueFlushed), so the end state is identical to before: the row is
-    // keyed by the rumor id that reactions / deletions / receipts reference.
+    // switch, reappears a few seconds later" bug. Once the wrap supplies the
+    // rumor id, promote the local row before the self copy can reach a relay.
     let storedRow: StoredMessage | undefined;
     try {
       const store = getMessageStore();
@@ -999,11 +998,17 @@ export class ChatAPI {
 
     // The sender row MUST end up keyed by the canonical rumor id so kind-7
     // reactions / kind-5 deletions carry a 64-hex `e` tag accepted by NIP-01
-    // relays, and so the receiver's store (which also keys by rumor id)
-    // resolves references bilaterally. See Bug #3 (FIND-4e18d35d) — the prior
-    // `eventId = messageId` key caused strfry to reject e-tags with
-    // `unexpected size for fixed-size tag: e`. We publish, capture the rumor id,
-    // then re-key the pre-saved row below.
+    // relays, and so the receiver's store resolves references bilaterally.
+    // The relay can return the self copy before publish settles. By then the
+    // same-device receive path must find the original row by rumor id and keep
+    // the mid the optimistic bubble already uses. Siblings have no such row.
+    const prepareLocalRumor = async(rumorId: string) => {
+      await this.prepareOutgoingRumor(messageId, rumorId);
+      if(storedRow && storedRow.eventId !== rumorId) {
+        storedRow = {...storedRow, eventId: rumorId};
+      }
+    };
+
     let publishedRumorId: string | undefined;
     let publishSucceeded = false;
     // Delivery-tracking key. Starts as the app message id; for NIP-17 plain-text
@@ -1040,21 +1045,24 @@ export class ChatAPI {
     // nothing) for every peer without a live channel, so offline peers take the
     // relay path below exactly as before.
     let directAcked = false;
-    let directRumor: {rumor: NonNullable<PublishResult['rumor']>; rumorId: string} | undefined;
-    const direct = await this.sendDirectFirst(peerOwnId, wirePayload, messageId, opts?.replyTo, opts?.onPublishedRumorId);
+    let builtRumor: {rumor: NonNullable<PublishResult['rumor']>; rumorId: string} | undefined;
+    const direct = await this.sendDirectFirst(
+      peerOwnId, wirePayload, messageId, opts?.replyTo, prepareLocalRumor, opts?.onPublishedRumorId
+    );
 
     if(direct) {
       publishedRumorId = direct.rumorId;
       trackId = direct.rumorId;
       publishSucceeded = direct.relayHandedOff;
       directAcked = direct.acked;
-      directRumor = {rumor: direct.rumor, rumorId: direct.rumorId};
+      builtRumor = {rumor: direct.rumor, rumorId: direct.rumorId};
     } else if(this.relayPool.isConnected()) {
       try {
-        const result: PublishResult = await this.relayPool.publish(peerOwnId!, wirePayload, opts?.replyTo);
+        const result = await this.relayPool.publish(peerOwnId!, wirePayload, opts?.replyTo, prepareLocalRumor);
         publishedRumorId = result.rumorId;
         if(publishedRumorId) {
           opts?.onPublishedRumorId?.(publishedRumorId);
+          if(result.rumor) builtRumor = {rumor: result.rumor, rumorId: publishedRumorId};
         }
 
         // Additive P2P fast-path (issue #61, phase 1). Fire-and-forget: when the
@@ -1134,25 +1142,19 @@ export class ChatAPI {
       this.log('[ChatAPI] relay pool not connected, queueing message');
     }
 
-    // Re-key the pre-saved row messageId -> rumorId now that publish captured
-    // the canonical rumor id, and transition deliveryState to 'sent'. This
-    // mirrors the offline-queue flush (handleQueueFlushed) and leaves the store
-    // in the exact end state the old save-after-publish path produced — a row
-    // keyed by the rumor id — but without the disappear window, because the row
-    // already existed (keyed by messageId) throughout the publish. The self
-    // gift-wrap echo arrives only AFTER publish resolves, by which point the
-    // re-key below has already run in this synchronous continuation, so the
-    // echo's rumorId save merges into this row rather than inserting a dup.
+    // Legacy relay adapters can return the rumor id without calling the
+    // pre-publish hook. Promote their rows here, then settle the send.
     if(storedRow) {
       try {
-        const store = getMessageStore();
         if(publishedRumorId && publishedRumorId !== storedRow.eventId) {
-          await store.reKeyEventId(storedRow.eventId, publishedRumorId);
-          storedRow = {...storedRow, eventId: publishedRumorId, appMessageId: messageId};
+          await prepareLocalRumor(publishedRumorId);
         }
         if((publishSucceeded || directAcked) && storedRow.deliveryState === 'sending') {
-          storedRow = {...storedRow, deliveryState: 'sent'};
-          await store.saveMessage(storedRow);
+          const state = this.deliveryTracker?.getState(storedRow.eventId)?.state;
+          await getMessageStore().saveMessage({
+            ...storedRow,
+            deliveryState: state === 'read' || state === 'delivered' ? state : 'sent'
+          });
         }
       } catch(err) {
         this.log.warn('[ChatAPI] failed to finalize message store row:', err);
@@ -1167,7 +1169,7 @@ export class ChatAPI {
       if(this.deliveryTracker) {
         this.deliveryTracker.markSent(trackId);
       }
-    } else if(directAcked && directRumor && peerOwnId) {
+    } else if(directAcked && builtRumor && peerOwnId) {
       // The peer already has it over P2P; relays were unreachable. Queue the SAME
       // rumor as a store-and-forward backstop for the peer's other devices and
       // our own history. No appMessageId: the row and tracker already sit on the
@@ -1175,7 +1177,7 @@ export class ChatAPI {
       const msg = this.history.find((m) => m.id === messageId);
       if(msg) msg.status = 'delivered';
       if(this.offlineQueue) {
-        this.offlineQueue.queue(peerOwnId, wirePayload, undefined, directRumor)
+        this.offlineQueue.queue(peerOwnId, wirePayload, undefined, builtRumor)
         .catch((e) => this.log.warn('[ChatAPI] relay backstop queue failed:', e?.message));
       }
     } else {
@@ -1184,9 +1186,9 @@ export class ChatAPI {
       // for files) for later redelivery, so the flushed rumor parses on the
       // receiver exactly like a live send. The stored row (if any) has
       // deliveryState='sending' and will transition when the queue flushes.
-      // A direct attempt that went unacknowledged hands its rumor over, so a
-      // copy that did land silently dedups against the relay one.
-      await this.queueMessage(messageId, wirePayload, directRumor);
+      // Retry the same rumor after a failed hand-off so any copy that did
+      // reach the relay still deduplicates.
+      await this.queueMessage(messageId, wirePayload, builtRumor);
     }
 
     return messageId;
@@ -1469,6 +1471,7 @@ export class ChatAPI {
     wirePayload: string,
     messageId: string,
     replyTo: {eventId: string; relayUrl?: string} | undefined,
+    prepareLocalRumor: (rumorId: string) => Promise<void>,
     onPublishedRumorId: ((rumorId: string) => void) | undefined
   ): Promise<null | {rumorId: string; rumor: NonNullable<PublishResult['rumor']>; relayHandedOff: boolean; acked: boolean}> {
     const selector = this.transportSelector;
@@ -1480,6 +1483,7 @@ export class ChatAPI {
     let built: Awaited<ReturnType<NostrRelayPool['wrapForSend']>>;
     try {
       built = await pool.wrapForSend(peer, wirePayload, replyTo);
+      await prepareLocalRumor(built.rumorId);
     } catch(err: any) {
       this.log.warn('[ChatAPI] direct-first wrap failed, using relay path:', err?.message);
       return null;
@@ -1489,7 +1493,6 @@ export class ChatAPI {
 
     // Arm receipt matching on the rumor id BEFORE anything can acknowledge it.
     if(this.deliveryTracker) {
-      this.deliveryTracker.rekey(messageId, rumorId);
       this.deliveryTracker.registerOutgoing(rumorId, () => {
         this.relayPool.rewrapAndPublish(peer, rumor);
       });
@@ -1560,6 +1563,11 @@ export class ChatAPI {
       this.log.error('[ChatAPI] queue failed:', err);
       this.updateMessageStatus(messageId, 'failed');
     }
+  }
+
+  private async prepareOutgoingRumor(appMessageId: string, rumorId: string): Promise<void> {
+    await getMessageStore().reKeyEventId(appMessageId, rumorId);
+    this.deliveryTracker?.rekey(appMessageId, rumorId);
   }
 
   /**

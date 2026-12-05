@@ -1019,25 +1019,28 @@ export class MessageStore {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       const index = store.index('eventId');
+      let rekeyed = false;
+      tx.oncomplete = () => resolve(rekeyed);
+      tx.onabort = () => reject(tx.error);
       const keyReq = index.getKey(oldEventId);
       keyReq.onerror = () => reject(keyReq.error);
       keyReq.onsuccess = () => {
         const primaryKey = keyReq.result;
-        if(primaryKey === undefined) {resolve(false); return;}
+        if(primaryKey === undefined) return;
         // Bail if a row already exists under the new key (avoid a duplicate).
         const existsReq = index.getKey(newEventId);
         existsReq.onerror = () => reject(existsReq.error);
         existsReq.onsuccess = () => {
-          if(existsReq.result !== undefined) {resolve(false); return;}
+          if(existsReq.result !== undefined) return;
           const readReq = store.get(primaryKey);
           readReq.onerror = () => reject(readReq.error);
           readReq.onsuccess = () => {
             const row = readReq.result as StoredMessage | undefined;
-            if(!row) {resolve(false); return;}
+            if(!row) return;
             const next: StoredMessage = {...row, eventId: newEventId, appMessageId: row.appMessageId ?? oldEventId};
             const putReq = store.put(next, primaryKey);
             putReq.onerror = () => reject(putReq.error);
-            putReq.onsuccess = () => resolve(true);
+            putReq.onsuccess = () => { rekeyed = true; };
           };
         };
       };

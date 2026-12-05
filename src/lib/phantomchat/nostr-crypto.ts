@@ -246,8 +246,8 @@ export async function decryptV2(
  * pubkey (no ephemeral key), a ['v', 'pc-v2'] version tag, and the
  * encrypted rumor JSON as content.
  *
- * Per-message cost: 1× AES-GCM encrypt (~0.005ms) + 1× Schnorr sign (~1ms)
- * = ~1ms total. Compared to NIP-17: ~12ms.
+ * The sender signs the inner message before encryption. Each outer copy
+ * uses an ephemeral signature to keep the identity out of the envelope.
  *
  * @param senderSk       - Sender's secret key (Uint8Array)
  * @param recipientPubHex - Recipient's hex public key
@@ -260,7 +260,7 @@ export async function wrapV2(
   recipientPubHex: string,
   content: string,
   replyTo?: {eventId: string; relayUrl?: string}
-): Promise<{event: NTNostrEvent; selfEvent: NTNostrEvent; rumorId: string; senderPubkey: string; rumor: UnsignedEvent}> {
+): Promise<{event: NTNostrEvent; selfEvent: NTNostrEvent; rumorId: string; senderPubkey: string; rumor: SignedEvent}> {
   const senderPubHex = getPublicKey(senderSk);
   // ONE Date.now() for BOTH created_at and the ms tag — see MS_TAG. Two calls
   // can straddle a second boundary and desync the sub-second slot from the
@@ -271,30 +271,19 @@ export async function wrapV2(
     tags.push(['e', replyTo.eventId, replyTo.relayUrl || '', 'reply']);
   }
 
-  // Create rumor (kind 14, unsigned) — same structure as NIP-17 rumor
-  const rumor = {
+  const rumor = finalizeEvent({
     kind: 14,
     created_at: Math.floor(nowMs / 1000),
     tags,
-    content,
-    pubkey: senderPubHex
-  };
-  const rumorId = getEventHash(rumor as any);
-  (rumor as any).id = rumorId;
+    content
+  }, senderSk);
+  const rumorId = rumor.id;
 
-  // Derive shared symmetric key (cached after first call per peer)
+  // The identity signature stays encrypted. The outer signature only
+  // authenticates the ephemeral envelope.
   const {key: symmetricKey} = await getSymmetricKey(senderSk, recipientPubHex);
+  const encryptedContent = await encryptV2(JSON.stringify(rumor), symmetricKey);
 
-  // Assign id after hashing
-  const rumorWithId = {...rumor, id: rumorId};
-
-  // Encrypt rumor JSON with AES-256-GCM
-  const encryptedContent = await encryptV2(JSON.stringify(rumorWithId), symmetricKey);
-
-  // Sign outer event with a FRESH EPHEMERAL keypair per message (NIP-17
-  // parity). This prevents relays from building an A→B social graph from
-  // signed event.pubkey edges. Sender authenticity lives inside the encrypted
-  // rumor (rumor.pubkey), verified on unwrap via getEventHash + cache key.
   const outerCreatedAt = Math.floor(Date.now() / 1000);
   const ephemeralSk = generateSecretKey();
   const eventTemplate = {
@@ -315,10 +304,8 @@ export async function wrapV2(
   // The self event reuses the SAME `encryptedContent` (identical rumor →
   // identical rumorId), so the receiving self-device decrypts it with the cached
   // (self,recipient) symmetric key, and BOTH copies dedup on rumorId — the
-  // sending device echo-skips its own copy, the recipient never sees it (not
-  // p-tagged to them). A SEPARATE event (not a second p-tag on one event) keeps
-  // the relay from seeing the sender↔recipient edge — the same privacy property
-  // the ephemeral outer key exists to protect.
+  // sending device echo-skips its own copy; the recipient's subscription
+  // does not select the self copy.
   const selfTags: string[][] = [['p', senderPubHex], ['v', 'pc-v2']];
   if(replyTo) {
     selfTags.push(['e', replyTo.eventId, replyTo.relayUrl || '', 'reply']);
@@ -340,7 +327,7 @@ export async function wrapV2(
   // from `event.created_at` would change the timestamp, so `getEventHash(rumor)`
   // would no longer equal `rumorId` and the receiver's recompute check (unwrapV2)
   // would reject the retried message.
-  return {event, selfEvent, rumorId, senderPubkey: senderPubHex, rumor: rumorWithId};
+  return {event, selfEvent, rumorId, senderPubkey: senderPubHex, rumor};
 }
 
 /**
@@ -377,27 +364,19 @@ export async function unwrapV2(
   const {plaintext: rumorJson, cacheKey} = result;
   const rumor = JSON.parse(rumorJson);
 
-  // Anti-impersonation: rumor.pubkey must be the counterparty (the other
-  // party in the shared-key pair) or our own pubkey for a genuine self-send.
-  // Binding to just the counterparty (not "either key") closes the window
-  // where a contact could craft rumor.pubkey = myPubkey for self-attribution.
+  // The shared key identifies the conversation, not the author. Both devices
+  // in the conversation know it, so an independent identity signature is
+  // required even for a self-addressed copy.
+  assertV2RumorSignature(rumor);
   const myPubHex = getPublicKey(_recipientSk);
   const [pk1, pk2] = cacheKey.split(':');
   const counterparty = pk1 === myPubHex ? pk2 : pk1;
-  if(rumor.pubkey !== counterparty && rumor.pubkey !== myPubHex) {
-    throw new GiftWrapVerificationError(
-      'pubkey_binding',
-      `v2 rumor.pubkey (${rumor.pubkey?.slice(0, 8)}...) does not match counterparty or self`
-    );
-  }
-
-  // Verify rumor.id matches canonical content hash (prevents dedup/receipt poisoning)
-  const expectedId = getEventHash(rumor as any);
-  if(rumor.id !== expectedId) {
-    throw new GiftWrapVerificationError(
-      'rumor_id',
-      `v2 rumor.id (${rumor.id?.slice(0, 8)}...) does not match canonical hash (${expectedId.slice(0, 8)}...)`
-    );
+  const sender = rumor.pubkey;
+  const recipient = sender === myPubHex ? counterparty : myPubHex;
+  if((pk1 !== myPubHex && pk2 !== myPubHex) ||
+    (sender !== myPubHex && sender !== counterparty) ||
+    !hasDirectRecipient(rumor, recipient)) {
+    throw new GiftWrapVerificationError('pubkey_binding', 'v2 signed message does not belong to this conversation');
   }
 
   return rumor as {kind: number; content: string; pubkey: string; created_at: number; tags: string[][]; id: string};
@@ -474,7 +453,8 @@ export async function rewrapV2(
   recipientPubHex: string,
   rumor: UnsignedEvent
 ): Promise<NTNostrEvent> {
-  const senderPubHex = getPublicKey(senderSk);
+  assertLocalDirectRumor(rumor, getPublicKey(senderSk), recipientPubHex);
+  assertV2RumorSignature(rumor);
   const tags: string[][] = [['p', recipientPubHex], ['v', 'pc-v2']];
 
   // Derive shared symmetric key (cached after first call per peer)
@@ -641,7 +621,10 @@ export function rewrapNip17Message(
   rumor: UnsignedEvent
 ): NTNostrEvent[] {
   const senderPubHex = getPublicKey(senderSk);
-  return sealAndWrapRumor(rumor, senderSk, recipientPubHex, senderPubHex).wraps;
+  assertLocalDirectRumor(rumor, senderPubHex, recipientPubHex);
+  const {sig, ...unsignedRumor} = rumor as SignedEvent;
+  if(sig !== undefined) assertV2RumorSignature(rumor);
+  return sealAndWrapRumor(unsignedRumor, senderSk, recipientPubHex, senderPubHex).wraps;
 }
 
 /**
@@ -664,12 +647,38 @@ function sealAndWrapRumor(
   return {wraps: [recipientWrap, selfWrap] as unknown as NTNostrEvent[]};
 }
 
+function hasDirectRecipient(rumor: UnsignedEvent, recipientPubHex: string): boolean {
+  const recipients = rumor.tags.filter((tag) => tag[0] === 'p');
+  return recipients.length === 1 && recipients[0][1] === recipientPubHex;
+}
+
+function assertV2RumorSignature(rumor: UnsignedEvent): asserts rumor is SignedEvent {
+  if(rumor?.kind !== 14) {
+    throw new GiftWrapVerificationError('rumor_sig', 'v2 requires a signed kind-14 message');
+  }
+  const {kind, created_at, tags, content, pubkey, id, sig} = rumor as SignedEvent;
+  // nostr-tools caches verification on event objects. Verify only the wire
+  // fields, including on re-wrap of an in-memory object.
+  if(typeof sig !== 'string' || !verifyEvent({kind, created_at, tags, content, pubkey, id, sig})) {
+    throw new GiftWrapVerificationError('rumor_sig', 'v2 sender signature missing or invalid');
+  }
+}
+
+function assertLocalDirectRumor(rumor: UnsignedEvent, senderPubHex: string, recipientPubHex: string): void {
+  if(rumor.kind !== 14 || rumor.pubkey !== senderPubHex || !hasDirectRecipient(rumor, recipientPubHex)) {
+    throw new GiftWrapVerificationError('pubkey_binding', 'retry requires a locally authored message for this recipient');
+  }
+  if(rumor.id !== getEventHash(rumor)) {
+    throw new GiftWrapVerificationError('rumor_id', 'retry message id does not match canonical hash');
+  }
+}
+
 /**
- * Error thrown by `unwrapNip17Message` when a verification step fails.
+ * Error thrown when gift-wrap authentication or verification fails.
  * Callers can distinguish verification drops from transport/parse errors.
  */
 export class GiftWrapVerificationError extends Error {
-  readonly code: 'wrap_sig' | 'seal_sig' | 'pubkey_binding' | 'rumor_id' | 'no_matching_key';
+  readonly code: 'wrap_sig' | 'seal_sig' | 'pubkey_binding' | 'rumor_id' | 'rumor_sig' | 'no_matching_key';
   /**
    * True when the error proves the wrap is structurally invalid and will NEVER
    * succeed on retry (bad signature, corrupt seal, mismatched pubkey, bad rumor
@@ -679,7 +688,7 @@ export class GiftWrapVerificationError extends Error {
    * attempts on a wrap that can never unwrap.
    */
   readonly deterministic: boolean;
-  constructor(code: 'wrap_sig' | 'seal_sig' | 'pubkey_binding' | 'rumor_id' | 'no_matching_key', message: string) {
+  constructor(code: 'wrap_sig' | 'seal_sig' | 'pubkey_binding' | 'rumor_id' | 'rumor_sig' | 'no_matching_key', message: string) {
     super(message);
     this.name = 'GiftWrapVerificationError';
     this.code = code;
@@ -810,22 +819,18 @@ export async function wrapEditV2(
   originalAppMessageId: string,
   newPlaintext: string
 ): Promise<NTNostrEvent> {
-  const senderPubHex = getPublicKey(senderSk);
   const tags: string[][] = [
     ['p', recipientPubHex],
     ['phantomchat-edit', originalAppMessageId],
     ['v', 'pc-v2']
   ];
 
-  // Create rumor (kind 14, unsigned)
-  const rumor = {
+  const rumor = finalizeEvent({
     kind: 14,
     created_at: Math.floor(Date.now() / 1000),
     tags,
-    content: newPlaintext,
-    pubkey: senderPubHex
-  };
-  (rumor as any).id = getEventHash(rumor as any);
+    content: newPlaintext
+  }, senderSk);
 
   // Derive shared symmetric key (cached)
   const {key: symmetricKey} = await getSymmetricKey(senderSk, recipientPubHex);
@@ -897,7 +902,6 @@ export async function wrapReceiptV2(
   originalEventId: string,
   receiptType: 'delivery' | 'read'
 ): Promise<NTNostrEvent> {
-  const senderPubHex = getPublicKey(senderSk);
   const tags: string[][] = [
     ['e', originalEventId],
     ['receipt-type', receiptType],
@@ -905,15 +909,12 @@ export async function wrapReceiptV2(
     ['v', 'pc-v2']
   ];
 
-  // Create rumor (kind 14, unsigned)
-  const rumor = {
+  const rumor = finalizeEvent({
     kind: 14,
     created_at: Math.floor(Date.now() / 1000),
     tags,
-    content: '',
-    pubkey: senderPubHex
-  };
-  (rumor as any).id = getEventHash(rumor as any);
+    content: ''
+  }, senderSk);
 
   // Derive shared symmetric key (cached)
   const {key: symmetricKey} = await getSymmetricKey(senderSk, recipientPubHex);

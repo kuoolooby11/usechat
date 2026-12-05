@@ -35,24 +35,38 @@ export async function stateSmoke(stableTree, previewTree) {
     const [Stable, Preview] = stores;
     let store = new Stable();
     const row = {eventId: 'a'.repeat(64), conversationId: 'channel-fixture', senderPubkey: 'b'.repeat(64), content: 'existing history', type: 'text', timestamp: 1700000000, deliveryState: 'sent', mid: 100, twebPeerId: 1000000000000001};
+    const stablePending = {...row, eventId: 'chat-stable-fixture', content: 'pending Stable send', timestamp: row.timestamp + 1, mid: 101, msSlot: 234, isOutgoing: true, deliveryState: 'sending'};
+    const stableRumor = 'c'.repeat(64);
+    const previewPending = {...stablePending, eventId: 'chat-preview-fixture', content: 'pending Preview send', timestamp: row.timestamp + 2, mid: 102};
+    const previewRumor = 'd'.repeat(64);
     await store.saveMessage(row);
+    await store.saveMessage(stablePending);
     await store.setReadCursor(row.conversationId, 100);
     await store.destroy();
     store = new Preview();
     try {
-      assert.equal((await store.getMessages(row.conversationId))[0].content, row.content);
+      assert.deepEqual(await store.getByEventId(row.eventId), row);
       assert.equal(await store.getReadCursor(row.conversationId), 100);
-      await store.saveMessage({...row, eventId: 'c'.repeat(64), mid: 101, timestamp: row.timestamp + 1, content: 'written in Preview'});
+      assert.equal(await store.reKeyEventId(stablePending.eventId, stableRumor), true);
+      await store.saveMessage(previewPending);
       await store.setReadCursor(row.conversationId, 101);
     } finally { await store.destroy(); }
     store = new Stable();
     try {
-      const rows = await store.getMessages(row.conversationId);
-      assert.equal(rows.length, 2);
-      assert.equal(rows[0].content, 'written in Preview');
+      assert.equal(await store.getByEventId(stablePending.eventId), null);
+      assert.deepEqual(await store.getByEventId(stableRumor), {...stablePending, eventId: stableRumor, appMessageId: stablePending.eventId});
+      assert.deepEqual(await store.getByEventId(previewPending.eventId), previewPending);
       assert.equal(await store.getReadCursor(row.conversationId), 101);
-      await store.saveMessage({...row, eventId: 'd'.repeat(64), mid: 102, timestamp: row.timestamp + 2});
+      assert.equal(await store.reKeyEventId(previewPending.eventId, previewRumor), true);
+      await store.setReadCursor(row.conversationId, 102);
     } finally { await store.destroy(); }
-    console.log('Stable → Preview → Stable: encrypted identity/key recovery, messages, Preview writes and read cursors passed');
+    store = new Preview();
+    try {
+      assert.equal(await store.getByEventId(previewPending.eventId), null);
+      assert.deepEqual(await store.getByEventId(previewRumor), {...previewPending, eventId: previewRumor, appMessageId: previewPending.eventId});
+      assert.equal((await store.getMessages(row.conversationId)).length, 3);
+      assert.equal(await store.getReadCursor(row.conversationId), 102);
+    } finally { await store.destroy(); }
+    console.log('Stable ↔ Preview: encrypted identity/key recovery, outgoing message rekeying and read cursors passed');
   } finally { rmSync(dir, {recursive: true, force: true}); }
 }

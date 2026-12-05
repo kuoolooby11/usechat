@@ -72,7 +72,12 @@ class MockRelayPool {
     };
   }
 
-  async publish(recipientPubkey: string, plaintext: string): Promise<PublishResult> {
+  async publish(
+    recipientPubkey: string,
+    plaintext: string,
+    _replyTo?: unknown,
+    beforePublish?: (rumorId: string) => Promise<void>
+  ): Promise<PublishResult> {
     this.publishCalls.push({recipientPubkey, plaintext});
 
     if(this.publishShouldFail) {
@@ -85,6 +90,7 @@ class MockRelayPool {
     // 64-hex rumor id, mirroring the real wrap. This is what a flush hands back
     // so the sender can migrate its row/tracker off the app message id.
     this.lastRumorId = this.publishCalls.length.toString(16).padStart(64, '0');
+    await beforePublish?.(this.lastRumorId);
     return {
       successes: [`event-${Date.now()}-${this.publishCalls.length}`],
       failures: [],
@@ -245,6 +251,23 @@ describe('OfflineQueue', () => {
       expect(flushedEvents[0].rumorId).toBe(mockRelayPool.lastRumorId);
       expect(flushedEvents[0].rumorId).toMatch(/^[0-9a-f]{64}$/);
       expect(flushedEvents[0].rumor).toBeDefined();
+    });
+
+    test('flush waits for the local row to be prepared before publishing the rumor', async() => {
+      let finishPrepare!: () => void;
+      const prepare = vi.fn(() => new Promise<void>((resolve) => { finishPrepare = resolve; }));
+      const flushed = vi.fn();
+      queue.setBeforePublish(prepare);
+      queue.setOnFlushed(flushed);
+      await queue.queue(PEER, 'offline text', 'chat-123-0');
+      mockRelayPool.simulateConnect();
+
+      const flush = queue.flush(PEER);
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledWith('chat-123-0', mockRelayPool.lastRumorId));
+      expect(flushed).not.toHaveBeenCalled();
+      finishPrepare();
+      expect(await flush).toBe(1);
+      expect(flushed).toHaveBeenCalledOnce();
     });
 
     test('end-to-end: a receipt for the FLUSHED rumor id marks the offline-queued message delivered', async() => {

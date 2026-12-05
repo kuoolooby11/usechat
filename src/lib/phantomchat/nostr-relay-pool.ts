@@ -1252,7 +1252,8 @@ export class NostrRelayPool {
   async publish(
     recipientPubkey: string,
     plaintext: string,
-    replyTo?: {eventId: string; relayUrl?: string}
+    replyTo?: {eventId: string; relayUrl?: string},
+    beforePublish?: (rumorId: string) => Promise<void>
   ): Promise<PublishResult> {
     const successes: string[] = [];
     const failures: {url: string; error: string}[] = [];
@@ -1295,6 +1296,7 @@ export class NostrRelayPool {
       wraps = wrapped.wraps;
       rumorId = wrapped.rumorId;
       rumor = wrapped.rumor;
+      await beforePublish?.(rumorId);
     } catch(err) {
       return {
         successes: [],
