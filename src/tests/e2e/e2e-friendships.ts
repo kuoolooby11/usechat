@@ -5,6 +5,8 @@ import {mkdir, mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import express from 'express';
+import {finalizeEvent, generateSecretKey} from 'nostr-tools/pure';
+import {decode} from 'nostr-tools/nip19';
 import {chromium, expect, type BrowserContext, type Page} from '@playwright/test';
 import {startRetainingRelay} from './helpers/retaining-relay';
 
@@ -159,11 +161,58 @@ async function main() {
           expect(page.locator('.bubbles .bubble[data-mid]:visible').filter({hasText: '好友聊天测试'}))
           .toHaveCount(count, {timeout: 45000})));
       }
+      if(process.env.FRIENDSHIP_EXPECT_ENCRYPTED) {
+        const own = decode(alice.npub);
+        assert.equal(own.type, 'npub');
+        const legacy = finalizeEvent({
+          kind: 24190,
+          created_at: Math.floor(Date.now() / 1000) - 8 * 86400,
+          tags: [['p', own.data]],
+          content: JSON.stringify({action: 'request', nickname: '旧版联系人', note: '旧版验证留言'})
+        }, generateSecretKey());
+        await alice.page.evaluate(async row => {
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open('usechat-friendships');
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const transaction = db.transaction('proofs', 'readwrite');
+              transaction.oncomplete = () => resolve();
+              transaction.onabort = () => reject(transaction.error);
+              transaction.objectStore('proofs').put(row);
+            });
+          } finally {
+            db.close();
+          }
+        }, {own: own.data, id: legacy.id, json: JSON.stringify(legacy)});
+      }
       relays.forEach(relay => relay.reconnect());
       for(const [account, friend] of [[alice, 'Bob'], [bob, 'Alice']] as const) {
         await account.page.reload();
         if(account === alice) {
           const requests = await openRequests(account.page);
+          if(process.env.FRIENDSHIP_EXPECT_ENCRYPTED) {
+            await expect(requests.getByTestId('friend-request').filter({hasText: '旧版验证留言'})).toContainText('已过期');
+            const plaintextRows = await account.page.evaluate(async() => {
+              const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                const request = indexedDB.open('usechat-friendships');
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+              });
+              try {
+                return await new Promise<number>((resolve, reject) => {
+                  const read = db.transaction('proofs').objectStore('proofs').getAll();
+                  read.onsuccess = () => resolve(read.result.filter(row => row.json).length);
+                  read.onerror = () => reject(read.error);
+                });
+              } finally {
+                db.close();
+              }
+            });
+            assert.equal(plaintextRows, 0);
+          }
           await requests.getByRole('button', {name: friend, exact: true}).click();
         }
         // Mobile restores the current chat over the navigation when reloaded.
