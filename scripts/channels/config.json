@@ -1314,7 +1314,7 @@
     },
     "src/components/phantomchat/friendship-ui.ts": {
       "stable": "absent",
-      "preview": "eadfd400c5a66c0cd87d4b29691b4fb63672740783de012ba2233443a2bfb480",
+      "preview": "dc0d4eca2cf72c193a2ca704efa5d1cc49f5bab88a61f827f84032f08d7f60c6",
       "reason": "Shows an upgrade-blocked message and retry action. No additional persistent state."
     },
     "src/lib/phantomchat/friendship.ts": {
