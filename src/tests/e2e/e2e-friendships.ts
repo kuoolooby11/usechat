@@ -42,7 +42,8 @@ async function main() {
           Reflect.set(window, '__phantomchatTestRelays', urls.map(url => ({url, read: true, write: true})));
         }, relays.map(relay => relay.url));
         await ctx.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
-        const page = ctx.pages()[0];
+        const page = ctx.pages()[0] ?? await ctx.newPage();
+        page.on('pageerror', error => console.error(channel, 'page error', error.message));
         await page.goto(origin + path);
         let npub = '';
         if(register) {
@@ -52,12 +53,20 @@ async function main() {
           await page.getByLabel('我已妥善备份登录密钥').check();
           await page.getByRole('button', {name: '进入聊天'}).click();
         }
-        await expect(page.getByRole('button', {name: /^好友申请/})).toBeVisible({timeout: 60000});
+        try {
+          await expect(page.getByRole('button', {name: /^好友申请/})).toBeVisible({timeout: 25000});
+        } catch(error) {
+          const headings = await page.getByRole('heading').allTextContents();
+          console.error('Friendship UI unavailable', channel, register ? 'registration' : 'restart', headings);
+          throw error;
+        }
         return {page, npub, close};
       }
+      console.log('Registering independent Chromium profiles', channel);
       const alice = await profile('Alice');
       let bob = await profile('Bob');
       const bobNpub = bob.npub;
+      console.log('Testing withdrawal and refusal', channel);
       const a = await openRequests(alice.page);
       await sendRequest(alice.page, bobNpub, '可撤回的申请');
       const aRow = (note: string) => a.getByTestId('friend-request').filter({hasText: note});
@@ -73,6 +82,7 @@ async function main() {
       await incoming.getByRole('button', {name: '拒绝'}).click();
       await expect(aRow('可拒绝的申请')).toContainText('已拒绝', {timeout: 30000});
       await expect(a.getByRole('button', {name: 'Bob', exact: true})).toHaveCount(0);
+      console.log('Testing offline delivery and mutual acceptance', channel);
       await bob.close();
       await sendRequest(alice.page, bobNpub, '离线时发送');
       bob = await profile('Bob', false);
@@ -82,6 +92,7 @@ async function main() {
       .getByRole('button', {name: '同意'}).click();
       await a.getByRole('button', {name: 'Bob', exact: true}).click({timeout: 35000});
       await reopened.getByRole('button', {name: 'Alice', exact: true}).click();
+      console.log('Testing first sends and reload', channel);
       for(const [page, count] of [[alice.page, 1], [bob.page, 2], [alice.page, 3]] as const) {
         await page.locator('.chat-input [contenteditable="true"]:visible').first().fill('好友聊天测试');
         await page.locator('.chat-input button.btn-send:visible').first().click();
@@ -100,6 +111,9 @@ async function main() {
       await Promise.all([alice.close(), bob.close()]);
       console.log('PASS signed friendship, withdrawal, refusal, offline acceptance and first sends', channel);
     }
+  } catch(error) {
+    console.error(error);
+    throw error;
   } finally {
     await Promise.all([...contexts].map(context => context.close()));
     await Promise.all(relays.map(relay => relay.close()));
