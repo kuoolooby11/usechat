@@ -1314,13 +1314,13 @@
     },
     "src/components/phantomchat/friendship-ui.ts": {
       "stable": "absent",
-      "preview": "579d5949025b70624dc8eeeed81a4ff47035d9ac18a1be70611333d981f8d70b",
-      "reason": "Presentation-only desktop and mobile navigation, request dialog, and unread badge. Uses the existing per-identity friendship service without changing stored proofs or state formats."
+      "preview": "eadfd400c5a66c0cd87d4b29691b4fb63672740783de012ba2233443a2bfb480",
+      "reason": "Shows an upgrade-blocked message and retry action. No additional persistent state."
     },
     "src/lib/phantomchat/friendship.ts": {
       "stable": "absent",
-      "preview": "4508d30377e184b46dbf7faa622970e0e68ff6cdcedcf4251c1d3764b9196289",
-      "reason": "Both builds share the encrypted proof format and read legacy signed rows. Older releases cannot read encrypted proof content and still need a rollout barrier."
+      "preview": "22da9bec23844cded21a2224000d2776961e8b4129539345a1822de3fdacaff0",
+      "reason": "Both channels upgrade friendship proofs to IndexedDB v2 before using the shared encrypted format. Legacy v1 readers and writers must update."
     },
     "src/lib/phantomchat/local-data-vault.ts": {
       "stable": "absent",
@@ -1331,6 +1331,11 @@
       "stable": "absent",
       "preview": "09bcaf2b5ab819e5f038422d4bef6ec79e537faad8089a47fd837de8be5d56c3",
       "reason": "Adds an owner-keyed database for wrapped data keys with atomic first creation across tabs."
+    },
+    "src/lib/phantomchat/local-data-migration.ts": {
+      "stable": "absent",
+      "preview": "79b390b0333303f9f542225a876c4fa1805692805b36d5952275cf8a7f8fe2fb",
+      "reason": "Browser-enforced version fence and atomic checked record replacement. Same helper in both channels."
     }
   }
 }
