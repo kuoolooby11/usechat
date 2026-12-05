@@ -41,6 +41,7 @@ async function sendRequest(page: Page, npub: string, note: string) {
 async function main() {
   const relays = await Promise.all([startRetainingRelay(), startRetainingRelay()]);
   const app = express();
+  app.get('/legacy-storage-fixture', (_, response) => response.send('<!doctype html><title>Legacy writer fixture</title>'));
   app.use(express.static(process.env.CHANNEL_SMOKE_DIST || 'dist'));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -71,6 +72,21 @@ async function main() {
         }, relays.map(relay => relay.url));
         await ctx.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
         const page = ctx.pages()[0] ?? await ctx.newPage();
+        const oldTab = register && !mobile && process.env.FRIENDSHIP_EXPECT_FENCE ? await ctx.newPage() : undefined;
+        if(oldTab) {
+          await oldTab.goto(origin + '/legacy-storage-fixture');
+          await oldTab.evaluate(() => new Promise<void>((resolve, reject) => {
+            const request = indexedDB.open('usechat-friendships', 1);
+            request.onupgradeneeded = () => {
+              request.result.createObjectStore('proofs', {keyPath: ['own', 'id']}).createIndex('own', 'own');
+            };
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+              Reflect.set(window, 'legacyConnection', request.result);
+              resolve();
+            };
+          }));
+        }
         page.on('pageerror', error => console.error(channel, 'page error', error.message));
         await page.goto(origin + path);
         let npub = '';
@@ -89,6 +105,22 @@ async function main() {
           throw error;
         }
         if(register) await verifyNavigation(page, mobile);
+        if(oldTab) {
+          const dialog = await openRequests(page);
+          await expect(dialog.getByRole('status')).toContainText('本地数据升级被旧标签页');
+          await capture(page, 'upgrade-blocked');
+          await oldTab.evaluate(() => Reflect.get(window, 'legacyConnection').close());
+          await dialog.getByRole('button', {name: '重试数据升级'}).click();
+          await expect(dialog.getByRole('button', {name: '重试数据升级'})).toBeHidden();
+          const legacy = await oldTab.evaluate(() => new Promise<string>(resolve => {
+            const request = indexedDB.open('usechat-friendships', 1);
+            request.onerror = () => resolve(request.error?.name ?? '');
+            request.onsuccess = () => { request.result.close(); resolve('opened'); };
+          }));
+          assert.equal(legacy, 'VersionError');
+          await oldTab.close();
+          await dialog.getByRole('button', {name: '关闭'}).click();
+        }
         return {page, npub, close};
       }
       console.log('Registering independent Chromium profiles', channel);

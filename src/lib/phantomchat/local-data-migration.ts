@@ -71,13 +71,13 @@ export function replaceMigratedRecord<T>(
           check.onsuccess = () => {
             try {
               if(!check.result || !verify(check.result)) transaction.abort();
-            } catch {
+            } catch{
               transaction.abort();
             }
           };
         };
-      } catch {
-        try { transaction.abort(); } catch { /* A failing write may already have aborted. */ }
+      } catch{
+        try { transaction.abort(); } catch{ /* A failing write may already have aborted. */ }
       }
     };
   });
