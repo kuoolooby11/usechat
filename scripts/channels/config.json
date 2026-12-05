@@ -1319,7 +1319,7 @@
     },
     "src/lib/phantomchat/friendship.ts": {
       "stable": "absent",
-      "preview": "5c0169093ba42e704db0d4ac98df5f7e41ce47be1e64e22994e2240cd13c3293",
+      "preview": "924e2536e8aef165027743d56fbce98e7d382038722947548e4ed24078b492d7",
       "reason": "Adds a separate owner-scoped IndexedDB for signed proofs. No migration or modification of existing contacts, credentials or history database schemas. Older clients can ignore the tagged controls."
     }
   }
