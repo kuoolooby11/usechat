@@ -1314,8 +1314,8 @@
     },
     "src/components/phantomchat/friendship-ui.ts": {
       "stable": "absent",
-      "preview": "c01da375e3840f5a5dae4166cd5a243b0fa41b405e30b59568860a77b9bd64da",
-      "reason": "Chinese request inbox, unread notification and friend list. Reads the isolated signed proof store through the friendship service."
+      "preview": "579d5949025b70624dc8eeeed81a4ff47035d9ac18a1be70611333d981f8d70b",
+      "reason": "Presentation-only desktop and mobile navigation, request dialog, and unread badge. Uses the existing per-identity friendship service without changing stored proofs or state formats."
     },
     "src/lib/phantomchat/friendship.ts": {
       "stable": "absent",
