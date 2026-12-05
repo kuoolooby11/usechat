@@ -1314,12 +1314,12 @@
     },
     "src/components/phantomchat/friendship-ui.ts": {
       "stable": "absent",
-      "preview": "f52dbfc6f774a5d4f551f264fc27dac8b5d4de67b768676d7bda8c68f8d8e4d6",
+      "preview": "c01da375e3840f5a5dae4166cd5a243b0fa41b405e30b59568860a77b9bd64da",
       "reason": "Chinese request inbox, unread notification and friend list. Reads the isolated signed proof store through the friendship service."
     },
     "src/lib/phantomchat/friendship.ts": {
       "stable": "absent",
-      "preview": "2b2ac33d6c48e52e7113d41b50b6fd30f943447f19ceceb2e9f10104e1eb8dd5",
+      "preview": "5c0169093ba42e704db0d4ac98df5f7e41ce47be1e64e22994e2240cd13c3293",
       "reason": "Adds a separate owner-scoped IndexedDB for signed proofs. No migration or modification of existing contacts, credentials or history database schemas. Older clients can ignore the tagged controls."
     }
   }
