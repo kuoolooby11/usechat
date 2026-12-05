@@ -1,7 +1,7 @@
 import {finalizeEvent, verifyEvent} from 'nostr-tools/pure';
 import {createGiftWrap, createRumor, createSeal, type NTNostrEvent} from './nostr-crypto';
 import {getContactPrefs, setContactPrefs} from './contact-prefs';
-import {getMapping} from './virtual-peers-db';
+import {getDeletedPeer, getMapping} from './virtual-peers-db';
 import {closeOnVersionChange} from './idb-close-on-versionchange';
 import {isLocalPhantom} from './sender-gate';
 import {getMessageRequestStore} from './message-requests';
@@ -89,11 +89,15 @@ class Friendships extends EventTarget {
   private projected = new Set<string>();
   private serial = Promise.resolve();
   private publishing = false;
+  private readonly changes = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('usechat-friendships');
   private materialize = new Map<string, Promise<void>>();
   private held = new Map<string, {msg: DecryptedMessage; expires: number; replay: (msg: DecryptedMessage) => unknown}>();
 
   constructor(readonly own: string, private pool: Transport, private nickname: string) {
     super();
+    this.changes?.addEventListener('message', event => {
+      if(event.data === this.own) void this.schedule(() => this.refreshFromDisk()).catch(() => {});
+    });
     const load = this.refreshFromDisk();
     this.serial = load.catch(() => {});
     void load.then(() => this.flush()).catch(() => {});
@@ -146,7 +150,7 @@ class Friendships extends EventTarget {
       if(entry.expires <= Date.now()) this.held.delete(id);
       else if(this.friends.has(entry.msg.from)) {
         this.held.delete(id);
-        queueMicrotask(() => { void Promise.resolve(entry.replay(entry.msg)).catch(() => {}); });
+        queueMicrotask(() => { void Promise.resolve().then(() => entry.replay(entry.msg)).catch(() => {}); });
       }
     }
     for(const entry of this.entries) {
@@ -163,8 +167,7 @@ class Friendships extends EventTarget {
   private async addFriend(entry: FriendEntry) {
     const blocked = await getMessageRequestStore().isBlocked(entry.peer);
     if(blocked) return;
-    const mapping = await getMapping(entry.peer);
-    if(mapping) return;
+    if(await getDeletedPeer(entry.peer) || await getMapping(entry.peer)) return;
     await setContactPrefs(entry.peer, {kind: 'human'});
     const {addP2PContact} = await import('./add-p2p-contact');
     await addP2PContact({pubkey: entry.peer, nickname: entry.nickname, source: 'friendship', connect: false});
@@ -183,7 +186,7 @@ class Friendships extends EventTarget {
 
   async canMessage(peer: string): Promise<boolean> {
     await this.serial;
-    if(await getMessageRequestStore().isBlocked(peer)) return false;
+    if(await getMessageRequestStore().isBlocked(peer) || await getDeletedPeer(peer)) return false;
     if(this.friends.has(peer)) return true;
     const prefs = await getContactPrefs(peer);
     return isLocalPhantom(peer) || prefs?.kind === 'phantom' || prefs?.kind === 'provider';
@@ -236,6 +239,7 @@ class Friendships extends EventTarget {
     this.proofs.set(event.id, {event, body, to});
     this.queued.set(event.id, row);
     this.updateView();
+    this.changes?.postMessage(this.own);
     void this.flush().catch(() => {});
   }
 
@@ -250,6 +254,7 @@ class Friendships extends EventTarget {
       await this.put({own: this.own, id: proof.event.id, json}, true);
       this.proofs.set(proof.event.id, proof);
       this.updateView();
+      this.changes?.postMessage(this.own);
     });
   }
 

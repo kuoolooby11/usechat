@@ -27,8 +27,8 @@ export function mountFriendshipEntry(service: Service) {
   title.id = 'usechat-friend-title';
   title.textContent = '好友申请';
   dialog.setAttribute('aria-labelledby', title.id);
-  const add = new InputField({label: '个人 ID（npub）' as any, plainText: true});
-  const note = new InputField({label: '验证留言（可选）' as any, plainText: true, maxLength: 240});
+  const add = new InputField({labelText: '个人 ID（npub）', plainText: true});
+  const note = new InputField({labelText: '验证留言（可选）', plainText: true, maxLength: 240});
   add.container.setAttribute('data-testid', 'friend-search');
   note.container.setAttribute('data-testid', 'friend-note');
   const form = document.createElement('form');

@@ -61,9 +61,10 @@ async function main() {
       const a = await openRequests(alice.page);
       await sendRequest(alice.page, bobNpub, '可撤回的申请');
       const aRow = (note: string) => a.getByTestId('friend-request').filter({hasText: note});
+      const b = await openRequests(bob.page);
+      await expect(b.getByTestId('friend-request').filter({hasText: '可撤回的申请'})).toContainText('待处理', {timeout: 30000});
       await aRow('可撤回的申请').getByRole('button', {name: '撤回'}).click();
       await expect(aRow('可撤回的申请')).toContainText('已撤回');
-      const b = await openRequests(bob.page);
       await expect(b.getByTestId('friend-request').filter({hasText: '可撤回的申请'})).toContainText('已撤回', {timeout: 30000});
       await sendRequest(alice.page, bobNpub, '可拒绝的申请');
       const incoming = b.getByTestId('friend-request').filter({hasText: '可拒绝的申请'});
