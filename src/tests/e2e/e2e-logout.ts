@@ -24,7 +24,7 @@ async function main() {
     await expect(page.getByRole('heading', {name: '欢迎使用 UseChat'})).toBeVisible({timeout: 30000});
     await assertOfflineMessage(page, 'logout-history-fixture', 123);
     const remembered = await page.evaluate(async() => {
-      const {loadEncryptedIdentity, loadBrowserKey} = await import('/src/lib/phantomchat/key-storage.ts');
+      const {loadEncryptedIdentity, loadBrowserKey} = await import(String('/src/lib/phantomchat/key-storage.ts'));
       return Boolean(await loadEncryptedIdentity() || await loadBrowserKey());
     });
     assert.equal(remembered, false);
