@@ -8,6 +8,15 @@ import {startRetainingRelay} from './helpers/retaining-relay';
 async function addContact(page: Page, npub: string, nickname: string) {
   await page.locator('.sidebar-tools-button:visible').first().click();
   await page.locator('.btn-menu-item:visible').filter({hasText: 'Add to contacts'}).first().click();
+  const stableInput = page.getByPlaceholder('npub1...', {exact: true});
+  await expect(stableInput.or(page.getByTestId('add-contact-kind-human')).first()).toBeVisible();
+  if(await stableInput.isVisible()) {
+    await stableInput.fill(npub);
+    await page.getByPlaceholder('Nickname (optional)').fill(nickname);
+    await page.getByRole('button', {name: 'Add', exact: true}).click();
+    await expect(stableInput).toBeHidden();
+    return;
+  }
   await page.getByTestId('add-contact-kind-human').click();
   await page.getByTestId('add-contact-npub').fill(npub);
   await page.getByTestId('add-contact-name').fill(nickname);
